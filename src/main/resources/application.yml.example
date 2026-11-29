@@ -1,0 +1,24 @@
+# 使用说明：复制本文件为 application.yml，并将密码替换为本地 MySQL 密码
+# （application.yml 已被 .gitignore 排除，不会上传到 GitHub）
+server:
+  port: 8081
+
+spring:
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://localhost:3306/2024011448?useUnicode=true&serverTimezone=Asia/Shanghai&characterEncoding=UTF-8
+    username: root
+    password: 你的数据库密码
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          no-cache: true
+
+mybatis-plus:
+  mapper-locations: classpath:mapper/**/*.xml
+  configuration:
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+  global-config:
+    db-config:
+      id-type: auto

@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>商品详情 - 校园二手交易市场</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app" v-if="user">
+  <div class="nav">
+    <span class="logo" @click="goBuyer()">🏫 校园二手市场</span>
+    <span class="nav-btn" @click="goBuyer()">← 返回商城</span>
+    <span class="spacer"></span>
+    <span class="nav-info">👤 {{ user.name }} ｜ 余额 ¥{{ fmtMoney(user.walletBalance) }} ｜ 积分 {{ user.points || 0 }}</span>
+    <span class="nav-btn" @click="logout">退出</span>
+  </div>
+
+  <div class="container" v-if="product">
+    <!-- 商品主体 -->
+    <div class="card">
+      <div class="detail-grid">
+        <div style="flex-shrink:0">
+          <img class="d-img" style="width:300px;height:300px" :src="mainImg" alt="">
+          <div class="upload-previews" style="margin-top:10px" v-if="imgs.length>1">
+            <img v-for="(u,i) in imgs" :key="i" :src="u" :style="{borderColor: i===imgIdx ? '#2f7d4f' : '#eef2ee'}" @click="imgIdx=i">
+          </div>
+        </div>
+        <div class="d-info">
+          <h2 style="font-size:20px;margin-bottom:10px">{{ product.productName }}</h2>
+          <div class="d-price">¥{{ fmtMoney(product.discountPrice) }}<small>¥{{ fmtMoney(product.originalPrice) }}</small></div>
+          <div class="d-row"><b>新旧程度：</b>{{ product.oldDegree }}　<b>尺寸规格：</b>{{ product.size || '-' }}</div>
+          <div class="d-row"><b>库存：</b>{{ product.stock }} 件　<b>已售：</b>{{ product.sales || 0 }} 件</div>
+          <div class="d-row"><b>是否议价：</b>{{ product.allowBargain===1 ? '支持议价，可联系卖家小刀' : '一口价' }}</div>
+          <div class="d-row"><b>商品好评率：</b>
+            <span class="stars-text">{{ stars(Math.round(ratingInfo.avgScore||0)) }}</span>
+            {{ ratingInfo.rating }}%（{{ ratingInfo.commentCount }}条评价）
+          </div>
+          <div class="d-row" v-if="shop"><b>店铺：</b><span class="shop-link" @click="goShop()">{{ shop.shopName }} ›</span></div>
+          <div class="d-row" v-if="shop"><b>商家好评率：</b>{{ shopRating.rating }}%</div>
+
+          <div style="margin-top:16px;display:flex;gap:10px;align-items:center">
+            <button class="btn btn-line" style="width:34px;padding:8px 0" :disabled="num<=1" @click="num--">-</button>
+            <span style="width:34px;text-align:center;font-size:15px">{{ num }}</span>
+            <button class="btn btn-line" style="width:34px;padding:8px 0" :disabled="num>=product.stock" @click="num++">+</button>
+            <button class="btn" v-if="product.status===1 && product.stock>0" @click="addToCart">
+              🛒 加入购物车
+            </button>
+            <span class="badge warn" v-else-if="product.stock<=0">已售罄</span>
+            <span class="badge err" v-else>已下架</span>
+            <button class="btn btn-line" @click="chatMerchant">💬 联系商家</button>
+          </div>
+          <div style="margin-top:8px">
+            <button class="btn btn-line btn-sm" v-if="added" @click="goBuyer(true)">已加入！去购物车结算 →</button>
+          </div>
+        </div>
+      </div>
+
+      <h3 style="margin-top:20px">使用说明</h3>
+      <div style="font-size:14px;line-height:1.8;color:#445;background:#f8faf8;padding:14px;border-radius:8px">
+        {{ product.description || '暂无说明' }}
+      </div>
+    </div>
+
+    <!-- 店铺信息 -->
+    <div class="card" v-if="shop">
+      <h3>店铺信息</h3>
+      <div class="stat-row" style="margin-bottom:0">
+        <div class="stat-card" style="box-shadow:none;background:#f8faf8">
+          <div class="s-num" style="font-size:20px"><span class="shop-link" @click="goShop()">{{ shop.shopName }}</span></div>
+          <div class="s-label">店铺名称（点击进入店铺）</div>
+        </div>
+        <div class="stat-card" style="box-shadow:none;background:#f8faf8">
+          <div class="s-num" style="font-size:20px">Lv.{{ shop.merchantLevel || 1 }}</div>
+          <div class="s-label">商家等级</div>
+        </div>
+        <div class="stat-card" style="box-shadow:none;background:#f8faf8">
+          <div class="s-num" style="font-size:20px">{{ shopRating.rating || 0 }}%</div>
+          <div class="s-label">商家好评率</div>
+        </div>
+        <div class="stat-card" style="box-shadow:none;background:#f8faf8">
+          <div class="s-num" style="font-size:20px">{{ shopInfo.totalSales || 0 }}</div>
+          <div class="s-label">店铺累计销量</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 商品评价 -->
+    <div class="card">
+      <h3>商品评价（{{ comments.length }}）</h3>
+      <div v-if="!comments.length" class="empty">暂无评价，购买后记得来评价哦～</div>
+      <div class="cmt" v-for="c in comments" :key="c.id">
+        <div class="c-head">
+          <span>买家{{ c.buyerId }}号同学　<span class="stars-text">{{ stars(c.productScore) }}</span></span>
+          <span>{{ fmtTime(c.createTime) }}</span>
+        </div>
+        <div class="c-body">{{ c.productContent }}</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="container" v-else-if="!product && loaded">
+    <div class="card"><div class="empty">商品不存在或已下架</div>
+      <div style="text-align:center"><button class="btn" @click="goBuyer()">返回商城</button></div>
+    </div>
+  </div>
+</div>
+
+<script src="js/vue.global.prod.js"></script>
+<script src="js/common.js"></script>
+<script>
+const { createApp } = Vue;
+createApp({
+  data() {
+    return {
+      user: getUser(),
+      product: null,
+      loaded: false,
+      imgs: [],
+      imgIdx: 0,
+      ratingInfo: {},
+      comments: [],
+      shop: null,
+      shopRating: {},
+      shopInfo: {},
+      num: 1,
+      added: false
+    };
+  },
+  computed: {
+    mainImg() { return this.imgs[this.imgIdx] || '/uploads/p1.svg'; }
+  },
+  async mounted() {
+    this.user = requireRole(1);
+    if (!this.user) return;
+    const id = new URLSearchParams(location.search).get('id');
+    if (!id) { this.loaded = true; return; }
+    const p = await req('/products/' + id);
+    this.loaded = true;
+    if (!p || p.status !== 1) return;
+    this.product = p;
+    if (p.imgUrls) this.imgs = p.imgUrls.split(',').filter(Boolean);
+    const [r, cs] = await Promise.all([
+      req('/products/rating/' + p.id),
+      req('/comment/listByProductId?productId=' + p.id)
+    ]);
+    if (r) this.ratingInfo = r;
+    if (Array.isArray(cs)) this.comments = cs;
+    const shopRes = await req('/products/shop/' + p.merchantId);
+    if (shopRes && shopRes.code === 200) {
+      this.shop = shopRes.data.shop;
+      this.shopRating = shopRes.data.shopRating || {};
+      this.shopInfo = shopRes.data;
+    }
+  },
+  methods: {
+    fmtMoney, fmtTime, stars, logout,
+    goBuyer(withCart) {
+      location.href = withCart ? 'buyer.html?cart=1' : 'buyer.html';
+    },
+    goShop() {
+      if (this.product) location.href = 'shop.html?merchantId=' + this.product.merchantId;
+    },
+    chatMerchant() {
+      if (this.product) {
+        sessionStorage.setItem('chatOrigin', location.href);
+        location.href = 'chat-detail.html?otherId=' + this.product.merchantId;
+      }
+    },
+    async addToCart() {
+      const res = await req('/cart/addPlus', 'POST', { userId: this.user.id, productId: this.product.id, num: this.num });
+      if (res === true || (res && res.code === 200)) {
+        toast('已加入购物车');
+        this.added = true;
+      }
+    }
+  }
+}).mount('#app');
+</script>
+</body>
+</html>

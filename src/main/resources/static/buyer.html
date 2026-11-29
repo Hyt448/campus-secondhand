@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>校园二手市场 - 商城</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app" v-if="user">
+  <div class="nav">
+    <div class="logo" @click="tab='shop'">🏫 校园二手市场</div>
+    <div class="nav-btn" :class="{active:tab==='shop'}" @click="tab='shop'">商城</div>
+    <div class="nav-btn" :class="{active:tab==='orders'}" @click="openOrders">我的订单</div>
+    <div class="nav-btn" :class="{active:tab==='wallet'}" @click="openWallet">我的钱包</div>
+    <div class="nav-btn" :class="{active:tab==='profile'}" @click="tab='profile'">个人资料</div>
+    <div class="nav-btn" @click="goChat">消息<span class="nav-badge" v-if="unreadChat">{{ unreadChat > 99 ? '99+' : unreadChat }}</span></div>
+    <div class="spacer"></div>
+    <div class="nav-info">💰 余额 ¥{{ fmtMoney(user.walletBalance) }} ｜ ⭐ 积分 {{ user.points || 0 }}</div>
+    <div class="nav-btn" @click="cartShow=true">🛒 购物车({{ cartCount }})</div>
+    <div class="nav-btn" @click="logout">退出</div>
+  </div>
+
+  <div class="container">
+    <!-- ============ 商城 ============ -->
+    <div v-if="tab==='shop'">
+      <!-- 轮播图 -->
+      <div class="banner-box" v-if="banners.length">
+        <img class="banner-bg" :src="banners[bi].imgUrl" alt="">
+        <div class="banner-card" @click="goProduct(banners[bi].productId)">
+          <img class="banner-fg" :src="banners[bi].imgUrl" alt="">
+          <div class="banner-info">
+            <template v-if="bp()">
+              <div class="b-name">{{ bp().productName }}</div>
+              <div class="b-price-row">
+                <span class="b-price">¥{{ fmtMoney(bp().discountPrice) }}</span>
+                <span class="b-orig" v-if="bp().originalPrice && bp().originalPrice > bp().discountPrice">¥{{ fmtMoney(bp().originalPrice) }}</span>
+              </div>
+              <div class="b-sub">已售 {{ bp().sales || 0 }} 件 ｜ 点击查看商品详情</div>
+            </template>
+            <template v-else>
+              <div class="b-name">精选好物</div>
+              <div class="b-sub">点击查看商品详情</div>
+            </template>
+          </div>
+        </div>
+        <div class="banner-dots">
+          <span v-for="(b,i) in banners" :key="b.id" :class="{on:i===bi}" @click="bi=i"></span>
+        </div>
+      </div>
+
+      <!-- 搜索筛选 -->
+      <div class="card sticky-search">
+        <div class="filter-bar">
+          <select v-model="q.categoryId" @change="loadProducts">
+            <option :value="null">全部分类</option>
+            <option v-for="c in categories" :key="c.id" :value="c.id">{{ c.categoryName }}</option>
+          </select>
+          <input v-model="q.productName" placeholder="搜索商品名称..." style="width:240px" @keyup.enter="loadProducts">
+          <select v-model="q.sortType" @change="loadProducts">
+            <option value="">默认排序（最新）</option>
+            <option value="priceAsc">价格从低到高</option>
+            <option value="priceDesc">价格从高到低</option>
+            <option value="salesDesc">销量优先</option>
+            <option value="ratingDesc">好评率优先</option>
+          </select>
+          <button class="btn" @click="loadProducts">搜索</button>
+        </div>
+
+        <div class="grid">
+          <div class="p-card" v-for="p in products" :key="p.id" @click="goProduct(p.id)">
+            <img :src="firstImg(p.imgUrls)">
+            <div class="p-body">
+              <div class="p-name">{{ p.productName }}</div>
+              <div class="p-price">¥{{ p.discountPrice }}<small>¥{{ p.originalPrice }}</small></div>
+              <div class="p-meta">
+                <span>{{ p.oldDegree }} · 库存{{ p.stock }}</span>
+                <span>已售{{ p.sales || 0 }}</span>
+              </div>
+              <div class="p-meta" v-if="p.rating !== undefined && p.rating > 0">
+                <span class="stars-text">{{ stars(Math.round(p.rating)) }}</span>
+                <span>{{ (p.rating/5*100).toFixed(0) }}%好评</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="empty" v-if="!products.length">没有找到相关商品</div>
+        <div class="empty" v-if="products.length">— 已经到底啦，共 {{ products.length }} 件商品 —</div>
+      </div>
+    </div>
+
+    <!-- ============ 我的订单 ============ -->
+    <div v-if="tab==='orders'">
+      <div class="card">
+        <div class="tabs" style="margin-bottom:6px">
+          <div class="tab" :class="{on:orderTab==='all'}" @click="orderTab='all'">全部订单</div>
+          <div class="tab" :class="{on:orderTab==='pending'}" @click="orderTab='pending'">待收货</div>
+          <div class="tab" :class="{on:orderTab==='aftersale'}" @click="orderTab='aftersale'">退款售后</div>
+          <div class="tab" :class="{on:orderTab==='comment'}" @click="orderTab='comment'">评价</div>
+        </div>
+        <div class="tabs sub" v-if="orderTab==='aftersale'">
+          <div class="tab" :class="{on:afterSaleFilter==='doing'}" @click="afterSaleFilter='doing'">进行中</div>
+          <div class="tab" :class="{on:afterSaleFilter==='done'}" @click="afterSaleFilter='done'">已完结</div>
+        </div>
+        <div class="tabs sub" v-if="orderTab==='comment'">
+          <div class="tab" :class="{on:commentFilter==='todo'}" @click="commentFilter='todo'">待评价</div>
+          <div class="tab" :class="{on:commentFilter==='done'}" @click="commentFilter='done'">已评价</div>
+        </div>
+        <div class="empty" v-if="!filteredOrders.length" style="padding:16px 0">暂无相关订单</div>
+      </div>
+      <div class="card" v-for="o in filteredOrders" :key="o.id">
+        <div class="o-item">
+          <img :src="firstImg(o.imgUrls)">
+          <div class="o-mid">
+            <div class="o-name">{{ o.productName }}</div>
+            <div class="o-meta">订单号 {{ o.orderNo }} ｜ {{ o.shopName || '' }} ｜ x{{ o.productNum }} ｜ 下单 {{ fmtTime(o.createTime) }}</div>
+            <div class="o-meta" v-if="o.confirmTime">确认收货 {{ fmtTime(o.confirmTime) }} <span v-if="o.isAutoConfirm===1" class="badge blue">系统自动确认</span></div>
+            <div class="o-meta" v-if="o.usePoints">积分抵扣 {{ o.usePoints }} 分</div>
+          </div>
+          <div class="o-right">
+            <div class="o-amount">¥{{ fmtMoney(o.realPay) }}</div>
+            <div style="margin-top:4px"><span class="badge" :class="statusClass(ORDER_STATUS, o.status)">{{ ORDER_STATUS[o.status] }}</span></div>
+            <div class="o-btns">
+              <button class="btn btn-sm btn-line" @click="chatWith(o.merchantId)">联系商家</button>
+              <button class="btn btn-sm" v-if="o.status===1" @click="confirmOrder(o)">确认收货</button>
+              <button class="btn btn-sm btn-orange" v-if="o.status===2 && within24h(o)" @click="applyReturn(o)">申请退货</button>
+              <button class="btn btn-sm btn-blue" v-if="o.status===2 && !o.comment" @click="showComment(o)">评价</button>
+              <button class="btn btn-sm btn-line" v-if="o.comment" @click="viewComment(o)">查看评价</button>
+            </div>
+          </div>
+        </div>
+        <div v-if="o.status===4" style="font-size:12px;color:#e6a23c">该订单已退货退款</div>
+      </div>
+    </div>
+
+    <!-- ============ 我的钱包 ============ -->
+    <div v-if="tab==='wallet'">
+      <div class="stat-row">
+        <div class="stat-card"><div class="s-num">¥{{ fmtMoney(user.walletBalance) }}</div><div class="s-label">钱包余额</div></div>
+        <div class="stat-card"><div class="s-num">{{ user.points || 0 }}</div><div class="s-label">积分（100积分抵1元）</div></div>
+        <div class="stat-card"><div class="s-num">{{ orders.length }}</div><div class="s-label">累计订单</div></div>
+      </div>
+      <div class="card">
+        <h3>钱包流水</h3>
+        <table>
+          <tr><th>类型</th><th>金额</th><th>备注</th><th>时间</th></tr>
+          <tr v-for="w in walletFlows" :key="w.id">
+            <td><span class="badge" :class="{ok:w.type===1||w.type===4, warn:w.type===3}">{{ WALLET_TYPE[w.type] }}</span></td>
+            <td :style="{color: w.changeAmount>=0 ? '#2f7d4f' : '#e6452e', fontWeight:'bold'}">
+              {{ w.changeAmount>=0 ? '+' : '' }}{{ fmtMoney(w.changeAmount) }}
+            </td>
+            <td style="font-size:13px;color:#556">{{ w.remark }}</td>
+            <td style="font-size:12px;color:#99a">{{ fmtTime(w.createTime) }}</td>
+          </tr>
+        </table>
+        <div class="empty" v-if="!walletFlows.length">暂无流水</div>
+      </div>
+    </div>
+
+    <!-- ============ 个人资料 ============ -->
+    <div v-if="tab==='profile'">
+      <div class="card">
+        <h3>个人资料</h3>
+        <table style="max-width:600px">
+          <tr><th style="width:120px">账号</th><td>{{ user.username }}</td></tr>
+          <tr><th>姓名</th><td>{{ user.name }}</td></tr>
+          <tr><th>手机号</th><td>{{ user.phone }}</td></tr>
+          <tr><th>邮箱</th><td>{{ user.email || '-' }}</td></tr>
+          <tr><th>城市</th><td>{{ user.city || '-' }}</td></tr>
+          <tr><th>性别</th><td>{{ user.gender===1 ? '男' : '女' }}</td></tr>
+          <tr><th>银行卡号</th><td>{{ user.bankAccount || '-' }}</td></tr>
+          <tr><th>注册时间</th><td>{{ fmtTime(user.createTime) }}</td></tr>
+          <tr><th>商家好评率</th><td><span class="stars-text">{{ stars(Math.round((buyerRating.avgScore||0))) }}</span> {{ buyerRating.rating }}%（{{ buyerRating.commentCount }}人评价）</td></tr>
+        </table>
+      </div>
+      <div class="card">
+        <h3>商家对我的评价（{{ myComments.length }}）</h3>
+        <div class="empty" v-if="!myComments.length">暂无商家评价，交易完成后商家可对你进行评价</div>
+        <div class="cmt" v-for="c in myComments" :key="c.id">
+          <div class="c-head">
+            <span>{{ c.shop_name || c.merchant_name }}　<span class="stars-text">{{ stars(c.buyer_score) }}</span></span>
+            <span>{{ fmtTime(c.create_time) }}</span>
+          </div>
+          <div class="c-body">{{ c.buyer_content || '默认好评' }}</div>
+          <div class="c-body" style="font-size:12px;color:#99a">{{ c.product_name }}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 购物车抽屉 ============ -->
+  <div v-if="cartShow">
+    <div class="drawer-mask" @click="cartShow=false"></div>
+    <div class="drawer">
+      <div class="d-head"><span>🛒 我的购物车</span><span class="m-close" @click="cartShow=false">×</span></div>
+      <div class="d-body">
+        <div class="empty" v-if="!cart.length">购物车空空如也～</div>
+        <div class="c-item" v-for="c in cart" :key="c.id">
+          <img :src="firstImg(c.imgUrls || c.productImg)">
+          <div class="c-mid">
+            <div class="c-name">{{ c.productName }}</div>
+            <div class="c-price">¥{{ c.price }}</div>
+          </div>
+          <div class="num-ctl">
+            <button @click="changeNum(c,-1)">-</button><span>{{ c.num }}</span><button @click="changeNum(c,1)">+</button>
+          </div>
+          <button class="btn btn-sm btn-red" @click="removeCart(c)">删</button>
+        </div>
+      </div>
+      <div class="d-foot">
+        <div style="margin-bottom:8px;font-size:13px;display:flex;justify-content:space-between">
+          <span>积分抵扣（100分抵1元，余额 {{ user.points || 0 }} 分）</span>
+          <input v-model="usePoints" type="number" min="0" step="100" placeholder="0" style="width:100px">
+        </div>
+        <div style="font-size:15px;margin-bottom:10px;display:flex;justify-content:space-between">
+          <span>合计：<b style="color:#e6452e;font-size:20px">¥{{ fmtMoney(cartTotal) }}</b></span>
+          <span style="font-size:12px;color:#99a">实付 ¥{{ fmtMoney(Math.max(0, cartTotal - usePoints/100)) }}</span>
+        </div>
+        <button class="btn" style="width:100%" :disabled="!cart.length || checkoutBusy" @click="checkout">
+          {{ checkoutBusy ? '下单中...' : '一键下单（直接从钱包扣款）' }}
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 评价弹窗 ============ -->
+  <div class="mask" v-if="cmtOrder" @click.self="cmtOrder=null">
+    <div class="modal" style="width:480px">
+      <div class="m-title"><span>评价订单 {{ cmtOrder.orderNo }}</span><span class="m-close" @click="cmtOrder=null">×</span></div>
+      <div class="form-item"><label>商品评分</label><div class="ctl">
+        <select v-model="cmt.productScore">
+          <option :value="5">★★★★★ 非常好</option><option :value="4">★★★★ 好</option>
+          <option :value="3">★★★ 一般</option><option :value="2">★★ 差</option><option :value="1">★ 很差</option>
+        </select>
+      </div></div>
+      <div class="form-item"><label>商品评价</label><div class="ctl"><textarea v-model="cmt.productContent" placeholder="说说商品怎么样"></textarea></div></div>
+      <div class="form-item"><label>商家评分</label><div class="ctl">
+        <select v-model="cmt.merchantScore">
+          <option :value="5">★★★★★ 非常好</option><option :value="4">★★★★ 好</option>
+          <option :value="3">★★★ 一般</option><option :value="2">★★ 差</option><option :value="1">★ 很差</option>
+        </select>
+      </div></div>
+      <div class="form-item"><label>商家评价</label><div class="ctl"><textarea v-model="cmt.merchantContent" placeholder="评价商家服务态度"></textarea></div></div>
+      <button class="btn" style="width:100%" @click="submitComment">提交评价</button>
+    </div>
+  </div>
+
+  <!-- ============ 退货弹窗 ============ -->
+  <div class="mask" v-if="retOrder" @click.self="retOrder=null">
+    <div class="modal" style="width:440px">
+      <div class="m-title"><span>申请退货</span><span class="m-close" @click="retOrder=null">×</span></div>
+      <div style="font-size:13px;color:#99a;margin-bottom:10px">订单 {{ retOrder.orderNo }}（{{ retOrder.productName }}），收货后24小时内可申请，商家审核后生效。</div>
+      <textarea v-model="retReason" placeholder="请填写退货原因"></textarea>
+      <button class="btn" style="width:100%;margin-top:12px" @click="submitReturn">提交退货申请</button>
+    </div>
+  </div>
+
+  <!-- ============ 查看评价弹窗 ============ -->
+  <div class="mask" v-if="viewCmt" @click.self="viewCmt=null">
+    <div class="modal" style="width:480px">
+      <div class="m-title"><span>我的评价 — {{ viewCmt.productName }}</span><span class="m-close" @click="viewCmt=null">×</span></div>
+      <div class="form-item"><label>商品评分</label><div class="ctl"><span class="stars-text">{{ stars(viewCmt.productScore || 0) }}</span></div></div>
+      <div class="form-item"><label>商品评价</label><div class="ctl" style="font-size:13px;color:#556">{{ viewCmt.productContent || '默认好评' }}</div></div>
+      <div class="form-item"><label>商家评分</label><div class="ctl"><span class="stars-text">{{ stars(viewCmt.merchantScore || 0) }}</span></div></div>
+      <div class="form-item"><label>商家评价</label><div class="ctl" style="font-size:13px;color:#556">{{ viewCmt.merchantContent || '默认好评' }}</div></div>
+      <div class="form-item" v-if="viewCmt.createTime"><label>评价时间</label><div class="ctl" style="font-size:13px;color:#99a">{{ fmtTime(viewCmt.createTime) }}</div></div>
+    </div>
+  </div>
+
+  <!-- ============ 返回顶部 ============ -->
+  <button class="to-top" v-if="showTop" @click="scrollTop">↑<br>顶部</button>
+</div>
+
+<script src="js/vue.global.prod.js"></script>
+<script src="js/common.js"></script>
+<script>
+const { createApp } = Vue;
+createApp({
+  data() {
+    return {
+      user: getUser(),
+      tab: 'shop',
+      banners: [], bi: 0, bannerTimer: null, bannerInfo: {},
+      categories: [],
+      q: { productName: '', categoryId: null, sortType: '' },
+      products: [], showTop: false,
+      cart: [], cartShow: false, usePoints: 0, checkoutBusy: false,
+      unreadChat: 0, chatTimer: null,
+      orders: [], walletFlows: [],
+      orderTab: 'all', afterSaleFilter: 'doing', commentFilter: 'todo',
+      buyerRating: {},
+      myComments: [],
+      cmtOrder: null, cmt: { productScore: 5, productContent: '', merchantScore: 5, merchantContent: '' },
+      retOrder: null, retReason: '',
+      viewCmt: null,
+      ORDER_STATUS, PRODUCT_STATUS, AUDIT_STATUS, RETURN_STATUS, WALLET_TYPE
+    };
+  },
+  computed: {
+    cartCount() { return this.cart.reduce((s, c) => s + c.num, 0); },
+    cartTotal() { return this.cart.reduce((s, c) => s + c.price * c.num, 0); },
+    filteredOrders() {
+      if (this.orderTab === 'pending') return this.orders.filter(o => o.status === 1);
+      if (this.orderTab === 'aftersale') {
+        const list = this.orders.filter(o => o.status === 3 || o.status === 4);
+        return this.afterSaleFilter === 'doing' ? list.filter(o => o.status === 3) : list.filter(o => o.status === 4);
+      }
+      if (this.orderTab === 'comment') {
+        if (this.commentFilter === 'done') return this.orders.filter(o => o.comment);
+        return this.orders.filter(o => !o.comment && o.status === 2);
+      }
+      return this.orders;
+    }
+  },
+  async mounted() {
+    this.user = requireRole(1);
+    if (!this.user) return;
+    await Promise.all([this.loadBanners(), this.loadCategories(), this.loadProducts(), this.loadCart()]);
+    if (new URLSearchParams(location.search).get('cart') === '1') this.cartShow = true;
+    this.bannerTimer = setInterval(() => { if (this.banners.length) this.bi = (this.bi + 1) % this.banners.length; }, 4000);
+    window.addEventListener('scroll', this.onScroll);
+    this.loadBuyerRating();
+    this.loadMyComments();
+    this.loadUnread();
+    this.chatTimer = setInterval(this.loadUnread, 5000);
+  },
+  beforeUnmount() {
+    clearInterval(this.bannerTimer);
+    if (this.chatTimer) clearInterval(this.chatTimer);
+    window.removeEventListener('scroll', this.onScroll);
+  },
+  methods: {
+    fmtMoney, fmtTime, firstImg, stars, statusClass, logout,
+    onScroll() { this.showTop = window.scrollY > 300; },
+    scrollTop() { window.scrollTo({ top: 0, behavior: 'smooth' }); },
+    async loadBanners() {
+      const res = await req('/banner/list?status=1');
+      if (Array.isArray(res)) this.banners = res;
+      for (const b of this.banners) {
+        if (b.productId && this.bannerInfo[b.id] === undefined) {
+          const p = await req('/products/' + b.productId);
+          this.bannerInfo[b.id] = (p && p.id) ? p : null;
+        }
+      }
+    },
+    bp() {
+      const b = this.banners[this.bi];
+      return (b && this.bannerInfo[b.id]) || null;
+    },
+    async loadCategories() { const res = await req('/category/list'); if (Array.isArray(res)) this.categories = res; },
+    async loadProducts() {
+      const p = new URLSearchParams({ page: 1, size: 500 });
+      if (this.q.productName) p.set('productName', this.q.productName);
+      if (this.q.categoryId) p.set('categoryId', this.q.categoryId);
+      if (this.q.sortType) p.set('sortType', this.q.sortType);
+      const res = await req('/products/page?' + p.toString());
+      if (res && res.records) this.products = res.records;
+    },
+    async loadCart() {
+      const res = await req('/cart/listByUserId?userId=' + this.user.id);
+      if (Array.isArray(res)) {
+        const items = [];
+        for (const c of res) {
+          const p = await req('/products/' + c.productId);
+          items.push({ id: c.id, productId: c.productId, num: c.num, price: p ? p.discountPrice : 0, productName: p ? p.productName : '未知商品', productImg: p ? p.imgUrls : '' });
+        }
+        this.cart = items;
+      }
+    },
+    goProduct(id) {
+      if (!id) return;
+      location.href = 'product.html?id=' + id;
+    },
+    goChat() { sessionStorage.setItem('chatOrigin', location.href); location.href = 'chat.html'; },
+    async loadUnread() {
+      const n = await req('/chat/unread?userId=' + this.user.id);
+      if (typeof n === 'number') this.unreadChat = n;
+    },
+    chatWith(id) { sessionStorage.setItem('chatOrigin', location.href); location.href = 'chat-detail.html?otherId=' + id; },
+    async changeNum(c, d) {
+      c.num = Math.max(1, c.num + d);
+      await req('/cart/update', 'PUT', { id: c.id, userId: this.user.id, productId: c.productId, num: c.num });
+      this.loadCart();
+    },
+    async removeCart(c) {
+      await req('/cart/' + c.id, 'DELETE');
+      toast('已删除');
+      this.loadCart();
+    },
+    async checkout() {
+      if (this.usePoints && this.usePoints % 100 !== 0) { toast('积分须为100的倍数', 'error'); return; }
+      if (this.usePoints > (this.user.points || 0)) { toast('积分不足', 'error'); return; }
+      this.checkoutBusy = true;
+      const res = await req('/orders/checkout', 'POST', { buyerId: this.user.id, usePoints: this.usePoints || 0 });
+      this.checkoutBusy = false;
+      if (res && res.code === 200) {
+        toast('下单成功！');
+        this.usePoints = 0;
+        this.cartShow = false;
+        this.cart = [];
+        await this.refreshMe();
+        this.loadProducts();
+      }
+    },
+    async openOrders() {
+      this.tab = 'orders';
+      const res = await req('/orders/listByBuyerId?buyerId=' + this.user.id);
+      if (Array.isArray(res)) {
+        // 检查各订单是否已评价（通过订单号查询评价列表）
+        const allCmts = await req('/comment/list');
+        const byOrder = {};
+        if (Array.isArray(allCmts)) allCmts.forEach(c => { if (!byOrder[c.orderId]) byOrder[c.orderId] = c; });
+        res.forEach(o => { o.commentData = byOrder[o.id] || null; o.comment = !!o.commentData; });
+        this.orders = res;
+      }
+    },
+    within24h(o) {
+      if (!o.confirmTime) return false;
+      const t = new Date(o.confirmTime).getTime();
+      return (Date.now() - t) <= 24 * 3600 * 1000;
+    },
+    async confirmOrder(o) {
+      const res = await req('/orders/confirm/' + o.id, 'POST');
+      if (res && res.code === 200) { toast('确认收货成功'); await this.refreshMe(); this.openOrders(); }
+    },
+    applyReturn(o) { this.retOrder = o; this.retReason = ''; },
+    async submitReturn() {
+      if (!this.retReason.trim()) { toast('请填写退货原因', 'error'); return; }
+      const res = await req('/returnApply/apply', 'POST', { orderId: this.retOrder.id, reason: this.retReason });
+      if (res && res.code === 200) { toast('退货申请已提交'); this.retOrder = null; this.openOrders(); }
+    },
+    showComment(o) { this.cmtOrder = o; this.cmt = { productScore: 5, productContent: '', merchantScore: 5, merchantContent: '' }; },
+    viewComment(o) { this.viewCmt = Object.assign({}, o, o.commentData); },
+    async submitComment() {
+      const r1 = await req('/comment/product', 'POST', { orderId: this.cmtOrder.id, score: this.cmt.productScore, content: this.cmt.productContent || '默认好评' });
+      const r2 = await req('/comment/merchant', 'POST', { orderId: this.cmtOrder.id, score: this.cmt.merchantScore, content: this.cmt.merchantContent || '默认好评' });
+      if (r1 && r1.code === 200 && r2 && r2.code === 200) {
+        toast('评价成功');
+        this.cmtOrder = null;
+        this.openOrders();
+      }
+    },
+    async openWallet() {
+      this.tab = 'wallet';
+      const res = await req('/wallets/listByUserId?userId=' + this.user.id);
+      if (Array.isArray(res)) this.walletFlows = res;
+    },
+    async loadBuyerRating() {
+      const r = await req('/comment/buyerRating?buyerId=' + this.user.id);
+      if (r) this.buyerRating = r;
+    },
+    async loadMyComments() {
+      const r = await req('/comment/listByBuyerId?buyerId=' + this.user.id);
+      if (Array.isArray(r)) this.myComments = r;
+    },
+    async refreshMe() {
+      await refreshUser();
+      this.user = getUser();
+      this.loadBuyerRating();
+    }
+  }
+}).mount('#app');
+</script>
+</body>
+</html>

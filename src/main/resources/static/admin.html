@@ -1,0 +1,923 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>校园二手交易市场 - 管理后台</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app" v-if="user">
+  <div class="nav">
+    <span class="logo" @click="tab='overview'">🏫 校园二手 · 管理后台</span>
+    <span class="nav-btn" :class="{active: tab==='overview'}" @click="openOverview()">概览</span>
+    <span class="nav-btn" :class="{active: tab==='userAudit'}" @click="openUserAudit()">用户审核 <span class="badge warn" v-if="stats.pendingUserCount" style="margin-left:4px">{{ stats.pendingUserCount }}</span></span>
+    <span class="nav-btn" :class="{active: tab==='productAudit'}" @click="openProductAudit()">商品审核 <span class="badge warn" v-if="stats.pendingProductCount" style="margin-left:4px">{{ stats.pendingProductCount }}</span></span>
+    <span class="nav-btn" :class="{active: tab==='users'}" @click="openUsers()">用户管理</span>
+    <span class="nav-btn" :class="{active: tab==='levels'}" @click="openLevels()">商家等级</span>
+    <span class="nav-btn" :class="{active: tab==='complaints'}" @click="openComplaints()">投诉管理 <span class="badge warn" v-if="stats.pendingComplaintCount" style="margin-left:4px">{{ stats.pendingComplaintCount }}</span></span>
+    <span class="nav-btn" :class="{active: tab==='blacklist'}" @click="openBlacklist()">买家拉黑</span>
+    <span class="nav-btn" :class="{active: tab==='banners'}" @click="openBanners()">轮播图</span>
+    <span class="nav-btn" @click="goChat">消息<span class="nav-badge" v-if="unreadChat">{{ unreadChat > 99 ? '99+' : unreadChat }}</span></span>
+    <span class="spacer"></span>
+    <span class="nav-info">👤 {{ user.name }}</span>
+    <span class="nav-btn" @click="logout">退出</span>
+  </div>
+
+  <div class="container">
+    <!-- ============ 概览 ============ -->
+    <div v-if="tab==='overview'">
+      <div class="stat-row">
+        <div class="stat-card"><div class="s-num">{{ stats.userCount || 0 }}</div><div class="s-label">用户总数</div></div>
+        <div class="stat-card"><div class="s-num">{{ stats.merchantCount || 0 }}</div><div class="s-label">商家数</div></div>
+        <div class="stat-card"><div class="s-num">{{ stats.productCount || 0 }}</div><div class="s-label">商品总数</div></div>
+        <div class="stat-card"><div class="s-num">{{ stats.onSaleCount || 0 }}</div><div class="s-label">在售商品</div></div>
+        <div class="stat-card"><div class="s-num">{{ stats.orderCount || 0 }}</div><div class="s-label">订单总数</div></div>
+        <div class="stat-card"><div class="s-num">¥{{ fmtMoney(stats.settledAmount) }}</div><div class="s-label">已结算交易额</div></div>
+        <div class="stat-card"><div class="s-num">¥{{ fmtMoney(stats.settledFee) }}</div><div class="s-label">已结算手续费</div></div>
+        <div class="stat-card"><div class="s-num" style="color:#e6a23c">{{ stats.pendingUserCount || 0 }}</div><div class="s-label">待审核用户</div></div>
+        <div class="stat-card"><div class="s-num" style="color:#e6a23c">{{ stats.pendingProductCount || 0 }}</div><div class="s-label">待审核商品</div></div>
+      </div>
+      <div class="card">
+        <h3>功能说明</h3>
+        <ul style="font-size:13px;color:#556;line-height:2;padding-left:18px">
+          <li><b>用户审核</b>：新注册用户（含商家）需审核通过后才能登录；商家需核对营业执照和身份证。</li>
+          <li><b>商品审核</b>：商家发布的商品审核通过后自动上架。</li>
+          <li><b>用户管理</b>：查看全部用户、修改信息、钱包充值、删除用户。</li>
+          <li><b>商家等级</b>：1 级最高、5 级最低（费率 0.1%~1%），商家注册默认 5 级；可手动设定，或按近30天表现一键自动调整。下方统计报表可对不良商家限时封禁或强制下架关店。</li>
+          <li><b>投诉管理</b>：查看买家对商家的投诉内容。</li>
+          <li><b>轮播图</b>：管理首页轮播图，可绑定商品跳转。</li>
+        </ul>
+      </div>
+      <div class="card" v-if="expireAlerts.length" style="border:1px solid #f0c8b8;background:#fff8f6">
+        <h3 style="color:#c0392b">⚠️ 投诉超时提示（{{ expireAlerts.length }}）</h3>
+        <div v-for="a in expireAlerts" :key="a.id" style="display:flex;align-items:center;gap:14px;padding:10px 0;border-bottom:1px dashed #f0d8d0">
+          <div style="flex:1;font-size:13px;color:#556;line-height:1.8">
+            商家「{{ a.shopName || a.merchantName }}」的投诉（订单 {{ a.orderNo }}：{{ a.content }}）已超过7天处理时间，请对投诉进行确认，并酌情惩罚。
+          </div>
+          <button class="btn btn-sm btn-red" @click="ackExpire(a)">确认信息</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ 用户审核 ============ -->
+    <div v-if="tab==='userAudit'">
+      <div class="card">
+        <h3>待审核用户（{{ pendingUsers.length }}）</h3>
+        <div class="o-item" v-for="u in pendingUsers" :key="u.id">
+          <div style="width:46px;height:46px;border-radius:50%;background:#e6f7ec;color:#2f7d4f;display:flex;align-items:center;justify-content:center;font-weight:bold">
+            {{ (u.name || u.username).substring(0, 1) }}
+          </div>
+          <div class="o-mid">
+            <div class="o-name">
+              {{ u.name }} <span class="badge" :class="u.role===3?'blue':''">{{ u.role===3?'商家':'普通用户' }}</span>
+              <span v-if="u.role===3" style="font-size:12px;color:#556">店铺：{{ u.shopName }}</span>
+            </div>
+            <div class="o-meta">
+              账号 {{ u.username }} ｜ 手机 {{ u.phone }} ｜ 城市 {{ u.city || '-' }} ｜ 注册时间 {{ fmtTime(u.createTime) }}
+              <div v-if="u.role===3" style="margin-top:4px">
+                <img :src="u.licenseImg" style="height:42px;border-radius:6px;margin-right:8px;cursor:pointer" title="营业执照" @click="showImg(u.licenseImg)">
+                <img :src="u.idCardImg" style="height:42px;border-radius:6px;cursor:pointer" title="身份证" @click="showImg(u.idCardImg)">
+              </div>
+            </div>
+          </div>
+          <div class="o-right">
+            <div class="o-btns">
+              <button class="btn btn-sm" @click="auditUser(u,1)">通过</button>
+              <button class="btn btn-sm btn-line" @click="auditUser(u,0)">拒绝</button>
+            </div>
+          </div>
+        </div>
+        <div class="empty" v-if="!pendingUsers.length">没有待审核用户 🎉</div>
+      </div>
+    </div>
+
+    <!-- ============ 商品审核 ============ -->
+    <div v-if="tab==='productAudit'">
+      <div class="card">
+        <h3>待审核商品（{{ pendingProducts.length }}）</h3>
+        <div class="o-item" v-for="p in pendingProducts" :key="p.id">
+          <img :src="firstImg(p.imgUrls)" alt="">
+          <div class="o-mid">
+            <div class="o-name">{{ p.productName }}</div>
+            <div class="o-meta">
+              商家：{{ merchantName(p.merchantId) }} ｜ 分类：{{ catName(p.categoryId) }} ｜
+              原价 ¥{{ fmtMoney(p.originalPrice) }} → 折扣价 <b style="color:#e6452e">¥{{ fmtMoney(p.discountPrice) }}</b> ｜
+              库存 {{ p.stock }} ｜ {{ p.oldDegree }} ｜ {{ p.allowBargain===1?'可议价':'一口价' }}<br>
+              说明：{{ p.description || '-' }}
+            </div>
+          </div>
+          <div class="o-right">
+            <div class="o-btns">
+              <button class="btn btn-sm" @click="auditProduct(p,1)">通过上架</button>
+              <button class="btn btn-sm btn-line" @click="auditProduct(p,0)">拒绝</button>
+            </div>
+          </div>
+        </div>
+        <div class="empty" v-if="!pendingProducts.length">没有待审核商品 🎉</div>
+      </div>
+    </div>
+
+    <!-- ============ 用户管理 ============ -->
+    <div v-if="tab==='users'">
+      <div class="filter-bar">
+        <select v-model="uFilter.role" @change="openUsers()">
+          <option :value="null">全部角色</option>
+          <option :value="1">普通用户</option>
+          <option :value="2">管理员</option>
+          <option :value="3">商家</option>
+        </select>
+        <select v-model="uFilter.auditStatus" @change="openUsers()">
+          <option :value="null">全部审核状态</option>
+          <option :value="0">待审核</option>
+          <option :value="1">已通过</option>
+          <option :value="2">已拒绝</option>
+        </select>
+        <input type="number" min="1" v-model="uFilter.id" placeholder="按用户ID搜索" style="width:130px" @keyup.enter="openUsers()">
+        <button class="btn btn-sm" @click="openUsers()">搜索</button>
+      </div>
+      <div class="card">
+        <table>
+          <thead><tr><th>ID</th><th>账号</th><th>姓名</th><th>手机</th><th>角色</th><th>审核</th><th>余额</th><th>积分</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="u in allUsers" :key="u.id">
+              <td>{{ u.id }}</td>
+              <td>{{ u.username }}</td>
+              <td>{{ u.name }}</td>
+              <td>{{ u.phone }}</td>
+              <td>
+                <span class="badge" :class="u.role===2?'blue':(u.role===3?'ok':'')">
+                  {{ u.role===1?'普通用户':(u.role===2?'管理员':'商家') }}
+                </span>
+              </td>
+              <td><span :class="statusClass(AUDIT_STATUS, u.auditStatus)">{{ AUDIT_STATUS[u.auditStatus] }}</span></td>
+              <td>¥{{ fmtMoney(u.walletBalance) }}</td>
+              <td>{{ u.points || 0 }}</td>
+              <td>
+                <div class="o-btns">
+                  <button class="btn btn-sm btn-blue" @click="openRecharge(u)">充值</button>
+                  <button class="btn btn-sm btn-line" @click="openEdit(u)">修改</button>
+                  <button class="btn btn-sm btn-red" v-if="u.role!==2" @click="delUser(u)">删除</button>
+                  <button class="btn btn-sm btn-line" v-if="u.role!==2" @click="chatWith(u.id)">联系用户</button>
+                </div>
+              </td>
+            </tr>
+            <tr v-if="!allUsers.length"><td colspan="9"><div class="empty">暂无用户</div></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ============ 商家等级 ============ -->
+    <div v-if="tab==='levels'">
+      <div class="filter-bar">
+        <input type="number" min="1" v-model="mFilterId" placeholder="按商家ID搜索" style="width:140px" @keyup.enter="doSearchMerchant">
+        <button class="btn btn-sm" @click="doSearchMerchant">搜索</button>
+        <button class="btn btn-line btn-sm" v-if="mFilterId !== null && mFilterId !== ''" @click="clearSearchMerchant">清除</button>
+      </div>
+      <div class="card">
+        <h3 style="display:flex;justify-content:space-between;align-items:center">
+          商家等级管理
+          <button class="btn btn-sm btn-orange" @click="autoAdjust">一键自动调整（近30天表现）</button>
+        </h3>
+        <div style="font-size:12px;color:#99a;margin-bottom:14px">
+          等级与费率：Lv1=0.1% ｜ Lv2=0.2% ｜ Lv3=0.5% ｜ Lv4=0.75% ｜ Lv5=1%（1级最高、5级最低，注册默认5级；订单确认收货时按费率扣平台手续费）
+        </div>
+        <div style="font-size:12px;color:#889;margin-bottom:14px">
+          自动调整规则（近30天）：好评率≥80% 且 订单数≥20 且 退货率≤20% → 升1级；好评率&lt;70% 或 退货率&gt;40% → 降1级；其余不变。注册未满1个月或评价数&lt;5 不调整，每次最多变1级。
+        </div>
+        <table>
+          <thead><tr><th>ID</th><th>商家</th><th>店铺</th><th>当前等级</th><th>当前费率</th><th>好评率</th><th>评价数</th><th>设定等级</th></tr></thead>
+          <tbody>
+            <tr v-for="m in merchants" :key="m.id">
+              <td>{{ m.id }}</td>
+              <td>{{ m.name }}（{{ m.username }}）</td>
+              <td>{{ m.shopName }}</td>
+              <td><span class="badge ok">Lv.{{ m.merchantLevel || 5 }}</span></td>
+              <td>{{ ((m.merchantRate||0)*100).toFixed(2) }}%</td>
+              <td>{{ ratingOf(m.id) }}%</td>
+              <td>{{ countOf(m.id) }}</td>
+              <td>
+                <div style="display:flex;gap:6px;align-items:center">
+                  <select v-model="m.newLevel" style="width:80px">
+                    <option v-for="n in 5" :value="n">Lv.{{ n }}</option>
+                  </select>
+                  <button class="btn btn-sm" @click="setLevel(m)">设定</button>
+                </div>
+              </td>
+            </tr>
+            <tr v-if="!merchants.length"><td colspan="8"><div class="empty">暂无商家</div></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card" style="margin-top:16px">
+        <h3 style="display:flex;justify-content:space-between;align-items:center">
+          商家统计报表（近30天）
+          <button class="btn btn-sm btn-line" @click="refreshReport">刷新</button>
+        </h3>
+        <div style="font-size:12px;color:#889;margin-bottom:14px">
+          违规次数 = 近30天被拒绝的商品数；投诉率 = 投诉数 ÷ 订单数；退货率 = 退货订单数 ÷ 订单数。管理员定期审核：违规/投诉多的商家可限时封禁发布或强制下架关店（等级调整在上方「商家等级管理」操作）。
+        </div>
+        <table>
+          <thead><tr><th>ID</th><th>商家</th><th>店铺</th><th>等级</th><th>订单数</th><th>投诉</th><th>投诉率</th><th>退货率</th><th>违规次数</th><th>好评率</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="r in report" :key="r.id">
+              <td>{{ r.id }}</td>
+              <td>{{ r.name }}（{{ r.username }}）</td>
+              <td>{{ r.shopName }}<div v-if="r.shopStatus!==1" style="font-size:11px;color:#e6a23c">已关店</div></td>
+              <td><span class="badge ok">Lv.{{ r.merchantLevel || 5 }}</span></td>
+              <td>{{ r.orderCount }}</td>
+              <td><a href="javascript:void(0)" style="color:#3b7dd8" @click="showComplaints(r)">{{ r.complaintCount }}</a></td>
+              <td><span :style="{color: r.complaintRate>0?'#e6452e':'#2f7d4f', fontWeight:'bold'}">{{ r.complaintRate }}%</span></td>
+              <td><span :style="{color: r.returnRate>0?'#e6452e':'#2f7d4f', fontWeight:'bold'}">{{ r.returnRate }}%</span></td>
+              <td><span :style="{color: r.violationCount>0?'#e6452e':'#2f7d4f', fontWeight:'bold'}">{{ r.violationCount }}</span></td>
+              <td>{{ r.rating }}%</td>
+              <td>
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                  <button v-if="!banRemain(r)" class="btn btn-sm btn-orange" @click="openPunish(r, 'ban')">限时封禁</button>
+                  <span v-else class="badge err" style="font-weight:normal">{{ banRemain(r) }}</span>
+                  <button v-if="!forceRemain(r)" class="btn btn-sm btn-red" @click="openPunish(r, 'forceClose')">强制下架</button>
+                  <span v-else class="badge err" style="font-weight:normal">{{ forceRemain(r) }}</span>
+                </div>
+              </td>
+            </tr>
+            <tr v-if="!report.length"><td colspan="11"><div class="empty">暂无商家</div></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ============ 投诉管理 ============ -->
+    <div v-if="tab==='complaints'">
+      <div class="filter-bar">
+        <button class="btn btn-sm" :class="cpFilter==='all' ? '' : 'btn-line'" @click="cpFilter='all'">全部（{{ complaints.length }}）</button>
+        <button class="btn btn-sm" :class="cpFilter===0 ? '' : 'btn-line'" @click="cpFilter=0">待审核（{{ cpCount(0) }}）</button>
+        <button class="btn btn-sm" :class="cpFilter===1 ? '' : 'btn-line'" @click="cpFilter=1">已通过（{{ cpCount(1) }}）</button>
+        <button class="btn btn-sm" :class="cpFilter===2 ? '' : 'btn-line'" @click="cpFilter=2">已驳回（{{ cpCount(2) }}）</button>
+      </div>
+      <div class="card">
+        <h3>投诉管理（{{ filteredComplaints.length }}）</h3>
+        <table>
+          <thead><tr><th>投诉人</th><th>被投诉商家</th><th>店铺</th><th>投诉内容</th><th>证据</th><th>状态</th><th>时间</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="c in filteredComplaints" :key="c.id">
+              <td>{{ c.buyer_name }}<div style="font-size:11px;color:#99a">ID：{{ c.buyer_id }}</div></td>
+              <td>{{ c.merchant_name }}<div style="font-size:11px;color:#99a">ID：{{ c.merchant_id }}</div></td>
+              <td>{{ c.shop_name }}</td>
+              <td style="max-width:280px;font-size:13px;color:#445">{{ c.content }}</td>
+              <td><a href="javascript:void(0)" style="color:#3b7dd8" @click="showCpDetail(c)">查看</a></td>
+              <td>
+                <span class="badge" :class="c.status===1?'ok':(c.status===2?'err':'warn')">{{ c.status===1?'已通过':(c.status===2?'已驳回':'待审核') }}</span>
+                <div v-if="c.status===2" style="font-size:11px;color:#e6452e;margin-top:2px">{{ c.reject_reason }}</div>
+              </td>
+              <td style="font-size:12px;color:#99a">{{ fmtTime(c.create_time) }}</td>
+              <td>
+                <div class="o-btns" v-if="c.status===0">
+                  <button class="btn btn-sm" @click="auditComplaint(c,1)">通过</button>
+                  <button class="btn btn-sm btn-red" @click="openCpReject(c)">驳回</button>
+                </div>
+                <div class="o-btns" v-else-if="c.status===1 && (c.confirm_status===null || c.confirm_status===undefined)">
+                  <button class="btn btn-sm" @click="confirmComplaint(c,1)">确认投诉</button>
+                  <button class="btn btn-sm btn-red" @click="confirmComplaint(c,0)">取消投诉</button>
+                </div>
+                <template v-else>
+                  <span v-if="c.status===1" style="font-size:12px;color:#99a"><span class="badge" :class="c.confirm_status===1?'ok':'err'">{{ c.confirm_status===1?'已确认投诉':'已取消投诉' }}</span> {{ fmtTime(c.confirm_time) }}</span>
+                  <span v-else style="font-size:12px;color:#99a">{{ fmtTime(c.audit_time) }}</span>
+                </template>
+              </td>
+            </tr>
+            <tr v-if="!filteredComplaints.length"><td colspan="8"><div class="empty">{{ cpFilter==='all' ? '暂无投诉' : (cpFilter===0 ? '暂无待审核的投诉' : (cpFilter===1 ? '暂无已通过的投诉' : '暂无已驳回的投诉')) }}</div></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ============ 买家拉黑 ============ -->
+    <div v-if="tab==='blacklist'">
+      <div class="card">
+        <h3>买家拉黑（平台级）</h3>
+        <div style="font-size:12px;color:#99a;margin-bottom:14px">统计近30天表现：恶意投诉率 = 被驳回投诉数 / 订单数；退货率 = 退货订单数 / 订单数。平台拉黑后该买家无法在全平台购买商品。</div>
+        <table>
+          <thead><tr><th>ID</th><th>账号</th><th>姓名</th><th>手机号</th><th>角色</th><th>审核</th><th>恶意投诉率</th><th>退货率</th><th>操作</th></tr></thead>
+          <tbody>
+            <tr v-for="b in buyerList" :key="b.id">
+              <td>{{ b.id }}</td>
+              <td>{{ b.username }}</td>
+              <td>{{ b.name }}</td>
+              <td>{{ b.phone }}</td>
+              <td><span class="badge">{{ b.role===1?'普通用户':(b.role===2?'管理员':'商家') }}</span></td>
+              <td><span :class="statusClass(AUDIT_STATUS, b.auditStatus)">{{ AUDIT_STATUS[b.auditStatus] }}</span></td>
+              <td>
+                <span :style="{color: b.rejectedCount>0?'#e6452e':'#2f7d4f', fontWeight:'bold'}">{{ b.maliciousRate }}%</span>
+                <div style="font-size:11px;color:#99a">{{ b.rejectedCount }}/{{ b.orderCount }} 单</div>
+              </td>
+              <td>
+                <span :style="{color: b.returnCount>0?'#e6a23c':'#2f7d4f', fontWeight:'bold'}">{{ b.returnRate }}%</span>
+                <div style="font-size:11px;color:#99a">{{ b.returnCount }}/{{ b.orderCount }} 单</div>
+              </td>
+              <td>
+                <button class="btn btn-sm btn-red" v-if="!b.blacklisted" @click="toggleBlacklist(b, true)">拉黑</button>
+                <button class="btn btn-sm btn-line" v-else @click="toggleBlacklist(b, false)">取消拉黑</button>
+              </td>
+            </tr>
+            <tr v-if="!buyerList.length"><td colspan="9"><div class="empty">暂无普通用户</div></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- ============ 投诉内容弹窗（报表页） ============ -->
+    <div class="mask" v-if="cpShow" @click.self="cpShow=false">
+      <div class="modal" style="width:520px">
+        <div class="m-title"><span>投诉内容 — {{ cpMerchant }}</span><span class="m-close" @click="cpShow=false">×</span></div>
+        <div v-if="cpList.length">
+          <div v-for="(c, i) in cpList" :key="c.id" style="border-bottom:1px solid #eee;padding:10px 0">
+            <div style="font-size:13px;color:#445">{{ c.content }}</div>
+            <div style="font-size:12px;color:#99a;margin-top:4px">{{ c.buyer_name }} ｜ {{ fmtTime(c.create_time) }}</div>
+          </div>
+        </div>
+        <div v-else class="empty">近30天暂无已通过的投诉</div>
+      </div>
+    </div>
+
+    <!-- ============ 投诉证据详情弹窗 ============ -->
+    <div class="mask" v-if="cpDetailShow" @click.self="cpDetailShow=false">
+      <div class="modal" style="width:560px;max-height:80vh;overflow:auto">
+        <div class="m-title"><span>投诉证据 — {{ cpDetail && cpDetail.buyer_name }} 投诉 {{ cpDetail && cpDetail.shop_name }}</span><span class="m-close" @click="cpDetailShow=false">×</span></div>
+        <template v-if="cpDetail">
+          <div class="form-item"><label>状态</label><div class="ctl">
+            <span class="badge" :class="cpDetail.status===1?'ok':(cpDetail.status===2?'err':'warn')">{{ cpDetail.status===1?'已通过':(cpDetail.status===2?'已驳回':'待审核') }}</span>
+            <span v-if="cpDetail.status===2" style="font-size:12px;color:#e6452e;margin-left:8px">驳回原因：{{ cpDetail.reject_reason }}</span>
+          </div></div>
+          <div class="form-item"><label>投诉内容</label><div class="ctl" style="font-size:13px;color:#445">{{ cpDetail.content }}</div></div>
+          <div class="form-item"><label>订单记录</label><div class="ctl" style="font-size:13px;color:#445">{{ cpDetail.order_no || '-' }} ｜ {{ cpDetail.product_name || '-' }}</div></div>
+          <div class="form-item"><label>证据图片</label><div class="ctl">
+            <div v-if="cpImgs(cpDetail).length" style="display:flex;gap:8px;flex-wrap:wrap">
+              <img v-for="img in cpImgs(cpDetail)" :key="img" :src="img" style="width:90px;height:90px;border-radius:6px;object-fit:cover;cursor:pointer" @click="showImg(img)">
+            </div>
+            <span v-else style="font-size:12px;color:#99a">无证据图片</span>
+          </div></div>
+        </template>
+      </div>
+    </div>
+
+    <!-- ============ 驳回投诉弹窗 ============ -->
+    <div class="mask" v-if="cpRejectShow" @click.self="cpRejectShow=false">
+      <div class="modal" style="width:440px">
+        <div class="m-title"><span>驳回投诉 — {{ cpRejectTarget && cpRejectTarget.buyer_name }}</span><span class="m-close" @click="cpRejectShow=false">×</span></div>
+        <div style="font-size:13px;color:#99a;margin-bottom:10px">认定为恶意投诉时驳回，请填写驳回原因。</div>
+        <textarea v-model="cpRejectReason" placeholder="如：证据不足、投诉内容不实等"></textarea>
+        <button class="btn btn-red" style="width:100%;margin-top:12px" @click="doCpReject">确认驳回</button>
+      </div>
+    </div>
+
+    <!-- ============ 惩罚弹窗 ============ -->
+    <div class="mask" v-if="punishShow" @click.self="punishShow=false">
+      <div class="modal" style="width:420px">
+        <div class="m-title"><span>{{ punishType==='ban' ? '限时封禁发布' : '强制下架关店' }} — {{ punishMerchant && punishMerchant.shopName }}</span><span class="m-close" @click="punishShow=false">×</span></div>
+        <div style="font-size:13px;color:#889;margin-bottom:10px">
+          <span v-if="punishType==='ban'">封禁期间商家不能发布新商品。</span>
+          <span v-else>店铺将立即关闭并全部商品下架，到期自动恢复营业。</span>
+        </div>
+        <div class="form-item"><label>天数</label><div class="ctl"><input type="number" v-model="punishDays" min="1" max="365" placeholder="如 15"></div></div>
+        <button class="btn" :class="punishType==='ban' ? 'btn-orange' : 'btn-red'" style="width:100%" @click="doPunish">确认执行</button>
+      </div>
+    </div>
+
+    <!-- ============ 轮播图 ============ -->
+    <div v-if="tab==='banners'">
+      <div class="card">
+        <h3 style="display:flex;justify-content:space-between;align-items:center">
+          轮播图管理（{{ banners.length }}）
+          <button class="btn btn-sm" @click="openBannerPick()">+ 新增轮播图</button>
+        </h3>
+        <div style="font-size:13px;color:#99a;margin-bottom:10px">新增轮播图：从店铺的商品中选择，直接使用该商品发布时的图片并关联商品详情</div>
+        <div class="o-item" v-for="b in banners" :key="b.id">
+          <img :src="b.imgUrl" style="width:120px;height:60px;border-radius:8px;object-fit:contain;background:#fff" alt="">
+          <div class="o-mid">
+            <div class="o-name">#{{ b.id }} 排序 {{ b.sort }}</div>
+            <div class="o-meta">关联商品：{{ b.productName || (b.productId ? '#' + b.productId + '（已删除）' : '无') }} ｜ <span class="badge" :class="b.status===1?'ok':'err'">{{ b.status===1?'启用':'停用' }}</span></div>
+          </div>
+          <div class="o-right">
+            <div class="o-btns">
+              <button class="btn btn-sm btn-line" @click="openBannerEdit(b)">编辑</button>
+              <button class="btn btn-sm" :class="b.status===1?'btn-gray':''" @click="toggleBanner(b)">
+                {{ b.status===1?'停用':'启用' }}
+              </button>
+              <button class="btn btn-sm btn-red" @click="delBanner(b)">删除</button>
+            </div>
+          </div>
+        </div>
+        <div class="empty" v-if="!banners.length">暂无轮播图</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 图片预览弹窗 -->
+  <div class="mask" v-if="imgShow" @click="imgShow=false">
+    <img :src="imgShow" style="max-width:70vw;max-height:70vh;border-radius:10px">
+  </div>
+
+  <!-- 充值弹窗 -->
+  <div class="mask" v-if="rechargeShow" @click.self="rechargeShow=false">
+    <div class="modal" style="width:400px">
+      <div class="m-title">钱包充值 — {{ rechargeUser && rechargeUser.name }}<span class="m-close" @click="rechargeShow=false">×</span></div>
+      <div class="form-item"><label>金额</label><div class="ctl"><input type="number" v-model="rechargeAmount" min="0.01" placeholder="充值金额（元）"></div></div>
+      <button class="btn" style="width:100%" @click="doRecharge">确认充值</button>
+    </div>
+  </div>
+
+  <!-- 修改用户弹窗 -->
+  <div class="mask" v-if="editShow" @click.self="editShow=false">
+    <div class="modal" style="width:460px">
+      <div class="m-title">修改用户 — {{ editUser.username }}<span class="m-close" @click="editShow=false">×</span></div>
+      <div class="form-item"><label>姓名</label><div class="ctl"><input v-model="editUser.name"></div></div>
+      <div class="form-item"><label>手机号</label><div class="ctl"><input v-model="editUser.phone"></div></div>
+      <div class="form-item"><label>邮箱</label><div class="ctl"><input v-model="editUser.email"></div></div>
+      <div class="form-item"><label>城市</label><div class="ctl"><input v-model="editUser.city"></div></div>
+      <div class="form-item"><label>银行账号</label><div class="ctl"><input v-model="editUser.bankAccount" maxlength="16"></div></div>
+      <div v-if="editUser.role===3" class="form-item"><label>店铺名称</label><div class="ctl"><input v-model="editUser.shopName"></div></div>
+      <button class="btn" style="width:100%" @click="doEdit">保存修改</button>
+    </div>
+  </div>
+
+  <!-- 轮播图编辑弹窗 -->
+  <div class="mask" v-if="bannerShow" @click.self="bannerShow=false">
+    <div class="modal" style="width:460px">
+      <div class="m-title">编辑轮播图 #{{ bannerEdit.id }}<span class="m-close" @click="bannerShow=false">×</span></div>
+      <div class="form-item"><label>关联商品</label><div class="ctl">
+        <div style="display:flex;gap:10px;align-items:center">
+          <img :src="bannerEdit.imgUrl" style="width:90px;height:56px;border-radius:6px;object-fit:contain;background:#fff" alt="">
+          <div style="font-size:13px;color:#666">{{ bannerEdit.productName || (bannerEdit.productId ? '商品 #' + bannerEdit.productId + '（可能已删除）' : '无') }}<br><span style="color:#99a">点击轮播图将跳转到该商品详情</span></div>
+        </div>
+      </div></div>
+      <div class="form-item"><label>排序</label><div class="ctl"><input type="number" v-model="bannerEdit.sort" placeholder="数字越小越靠前"></div></div>
+      <div class="form-item"><label>状态</label><div class="ctl">
+        <select v-model="bannerEdit.status"><option :value="1">启用</option><option :value="0">停用</option></select>
+      </div></div>
+      <button class="btn" style="width:100%" @click="saveBanner">保存</button>
+    </div>
+  </div>
+
+  <!-- 新增轮播图：先选店铺，再选该店铺的在售商品 -->
+  <div class="mask" v-if="bannerPickShow" @click.self="bannerPickShow=false">
+    <div class="modal" style="width:680px;max-height:85vh;overflow:auto">
+      <div class="m-title">
+        <span v-if="pickMerchant">选择商品 — {{ pickMerchant.shopName || pickMerchant.name }}
+          <a href="javascript:void(0)" style="font-size:12px;color:#409eff;margin-left:10px" @click="pickMerchant=null;pickProducts=[]">← 返回店铺列表</a>
+        </span>
+        <span v-else>选择店铺</span>
+        <span class="m-close" @click="bannerPickShow=false">×</span>
+      </div>
+      <div v-if="pickMerchant" style="font-size:13px;color:#99a;margin-bottom:10px">点击商品，将该商品发布时的图片设为轮播图，并关联到商品详情</div>
+      <template v-if="!pickMerchant">
+        <div class="o-item" v-for="m in pickMerchants" :key="m.id" style="cursor:pointer" @click="pickShop(m)">
+          <div class="avatar" style="background:#2f7d4f">{{ (m.shopName || m.name || '店').charAt(0) }}</div>
+          <div class="o-mid">
+            <div class="o-name">{{ m.shopName || m.name }}</div>
+            <div class="o-meta">商家：{{ m.name }} ｜ 账号：{{ m.username }}</div>
+          </div>
+          <div class="o-right"><span class="badge ok">选择商品 →</span></div>
+        </div>
+        <div class="empty" v-if="!pickMerchants.length">暂无已审核通过的商家</div>
+      </template>
+      <template v-else>
+        <div class="o-item" v-for="p in pickProducts" :key="p.id" style="cursor:pointer" @click="chooseBannerProduct(p)">
+          <img :src="firstImg(p.imgUrls)" style="width:90px;height:60px;border-radius:8px;object-fit:contain;background:#fff" alt="">
+          <div class="o-mid">
+            <div class="o-name">{{ p.productName }}</div>
+            <div class="o-meta">¥{{ p.discountPrice }} ｜ 库存 {{ p.stock }}</div>
+          </div>
+          <div class="o-right"><span class="badge ok">设为轮播图</span></div>
+        </div>
+        <div class="empty" v-if="!pickProducts.length">该店铺暂无在售商品（商品需已审核通过且在售）</div>
+      </template>
+    </div>
+  </div>
+</div>
+
+<script src="js/vue.global.prod.js"></script>
+<script src="js/common.js"></script>
+<script>
+const { createApp } = Vue;
+createApp({
+  data() {
+    return {
+      user: getUser(),
+      tab: 'overview',
+      stats: {},
+      pendingUsers: [],
+      pendingProducts: [],
+      usersMap: {},
+      catsMap: {},
+      allUsers: [],
+      merchants: [],
+      merchantRatings: {},
+      banners: [],
+      uFilter: { role: null, auditStatus: null, id: null },
+      buyerList: [],
+      nowTick: 0,
+      mFilterId: null,
+      unreadChat: 0,
+      imgShow: '',
+      rechargeShow: false,
+      rechargeUser: null,
+      rechargeAmount: '',
+      editShow: false,
+      editUser: null,
+      bannerShow: false,
+      bannerEdit: { id: null, imgUrl: '', productId: null, sort: 1, status: 1 },
+      bannerPickShow: false, pickMerchants: [], pickMerchant: null, pickProducts: [],
+      complaints: [],
+      cpFilter: 'all',
+      expireAlerts: [],
+      report: [],
+      cpShow: false,
+      cpMerchant: '',
+      cpList: [],
+      cpDetailShow: false,
+      cpDetail: null,
+      cpRejectShow: false,
+      cpRejectTarget: null,
+      cpRejectReason: '',
+      punishShow: false,
+      punishType: 'ban',
+      punishMerchant: null,
+      punishDays: 15
+    };
+  },
+  computed: {
+    AUDIT_STATUS() { return AUDIT_STATUS; },
+    filteredComplaints() {
+      if (this.cpFilter === 'all') return this.complaints;
+      return this.complaints.filter(c => c.status === this.cpFilter);
+    }
+  },
+  mounted() {
+    this.user = requireRole(2);
+    if (!this.user) return;
+    this.openOverview();
+    // 每30秒刷新一次惩罚倒计时显示，到期后按钮自动恢复
+    this.tickTimer = setInterval(() => this.nowTick++, 30000);
+    this.loadUnread();
+    this.chatTimer = setInterval(this.loadUnread, 5000);
+  },
+  beforeUnmount() {
+    if (this.tickTimer) clearInterval(this.tickTimer);
+    if (this.chatTimer) clearInterval(this.chatTimer);
+  },
+  methods: {
+    firstImg, fmtMoney, fmtTime, statusClass, logout,
+    async loadStats() {
+      const res = await req('/stats');
+      if (res && res.code === 200) this.stats = res.data;
+    },
+    async openOverview() {
+      this.tab = 'overview';
+      this.loadStats();
+    },
+    async openUserAudit() {
+      this.tab = 'userAudit';
+      const res = await req('/users/list?auditStatus=0');
+      this.pendingUsers = Array.isArray(res) ? res : [];
+    },
+    async auditUser(u, pass) {
+      const res = await req('/users/audit/' + u.id + '?pass=' + pass, 'PUT');
+      if (res && res.code === 200) {
+        toast(res.msg);
+        this.openUserAudit();
+        this.openOverview();
+      }
+    },
+    async openProductAudit() {
+      this.tab = 'productAudit';
+      const res = await req('/products/list?auditStatus=0');
+      this.pendingProducts = Array.isArray(res) ? res : [];
+      const users = await req('/users/list');
+      if (Array.isArray(users)) users.forEach(u => this.usersMap[u.id] = u);
+      const cats = await req('/category/list');
+      if (Array.isArray(cats)) cats.forEach(c => this.catsMap[c.id] = c);
+    },
+    merchantName(id) {
+      const u = this.usersMap[id];
+      return u ? (u.shopName || u.name || u.username) : ('商家' + id);
+    },
+    catName(id) {
+      const c = this.catsMap[id];
+      return c ? c.categoryName : '-';
+    },
+    async auditProduct(p, pass) {
+      const res = await req('/products/audit/' + p.id + '?pass=' + pass, 'PUT');
+      if (res && res.code === 200) {
+        toast(res.msg);
+        this.openProductAudit();
+        this.openOverview();
+      }
+    },
+    async openUsers() {
+      this.tab = 'users';
+      let url = '/users/list?';
+      const q = [];
+      if (this.uFilter.role !== null) q.push('role=' + this.uFilter.role);
+      if (this.uFilter.auditStatus !== null) q.push('auditStatus=' + this.uFilter.auditStatus);
+      if (this.uFilter.id !== null && this.uFilter.id !== '') q.push('id=' + this.uFilter.id);
+      const res = await req(url + q.join('&'));
+      this.allUsers = Array.isArray(res) ? res : [];
+    },
+    openRecharge(u) {
+      this.rechargeUser = u;
+      this.rechargeAmount = '';
+      this.rechargeShow = true;
+    },
+    async doRecharge() {
+      const amt = Number(this.rechargeAmount);
+      if (!amt || amt <= 0) { toast('请输入正确的充值金额', 'error'); return; }
+      const res = await req('/users/recharge', 'POST', { userId: this.rechargeUser.id, amount: amt });
+      if (res && res.code === 200) {
+        toast(res.msg);
+        this.rechargeShow = false;
+        this.openUsers();
+      }
+    },
+    openEdit(u) {
+      this.editUser = JSON.parse(JSON.stringify(u));
+      this.editShow = true;
+    },
+    async doEdit() {
+      const res = await req('/users/update', 'PUT', this.editUser);
+      if (res && res.code === 200) {
+        toast(res.msg);
+        this.editShow = false;
+        this.openUsers();
+      }
+    },
+    async delUser(u) {
+      if (!confirm('确定删除用户「' + (u.name || u.username) + '」吗？该操作不可恢复。')) return;
+      const res = await req('/users/' + u.id, 'DELETE');
+      if (res && res.code === 200) {
+        toast(res.msg);
+        this.openUsers();
+        this.openOverview();
+      }
+    },
+    async openLevels() {
+      this.tab = 'levels';
+      let url = '/users/list?role=3';
+      if (this.mFilterId !== null && this.mFilterId !== '') url += '&id=' + this.mFilterId;
+      const res = await req(url);
+      this.merchants = Array.isArray(res) ? res.sort((a, b) => a.id - b.id) : [];
+      this.merchants.forEach(m => {
+        m.newLevel = m.merchantLevel || 1;
+        this.loadRating(m.id);
+      });
+      this.openReport();
+    },
+    async loadRating(id) {
+      const rt = await req('/comment/merchantRating?merchantId=' + id);
+      if (rt) this.merchantRatings[id] = rt;
+    },
+    ratingOf(id) {
+      const r = this.merchantRatings[id];
+      return r ? Number(r.rating).toFixed(1) : '-';
+    },
+    countOf(id) {
+      const r = this.merchantRatings[id];
+      return r ? r.commentCount : 0;
+    },
+    async setLevel(m) {
+      const res = await req('/users/level', 'PUT', { merchantId: m.id, level: Number(m.newLevel) });
+      if (res && res.code === 200) {
+        toast(res.msg);
+        this.openLevels();
+      }
+    },
+    async autoAdjust() {
+      if (!confirm('按近30天表现自动调整所有商家等级（好评率≥80%且订单≥20且退货率≤20%升1级；好评率<70%或退货率>40%降1级）？')) return;
+      const res = await req('/users/adjustLevels', 'POST');
+      if (res && res.code === 200) {
+        toast(res.msg);
+        this.openLevels();
+      }
+    },
+    async openComplaints() {
+      this.tab = 'complaints';
+      const res = await req('/complaint/list');
+      this.complaints = Array.isArray(res) ? res : [];
+      this.loadStats();
+    },
+    cpCount(st) {
+      return this.complaints.filter(c => c.status === st).length;
+    },
+    async openBlacklist() {
+      this.tab = 'blacklist';
+      const res = await req('/blacklist/adminList');
+      this.buyerList = Array.isArray(res) ? res : [];
+    },
+    goChat() { sessionStorage.setItem('chatOrigin', location.href); location.href = 'chat.html'; },
+    chatWith(id) { sessionStorage.setItem('chatOrigin', location.href); location.href = 'chat-detail.html?otherId=' + id; },
+    async loadUnread() {
+      const n = await req('/chat/unread?userId=' + this.user.id);
+      const r = await req('/chat/unreadReports?userId=' + this.user.id);
+      this.unreadChat = (typeof n === 'number' ? n : 0) + (typeof r === 'number' ? r : 0);
+      this.loadExpireAlerts();
+    },
+    async loadExpireAlerts() {
+      const res = await req('/complaint/expiredAlerts');
+      if (Array.isArray(res)) this.expireAlerts = res;
+    },
+    async ackExpire(a) {
+      const res = await req('/complaint/ack', 'POST', { id: a.id });
+      if (res && res.code === 200) {
+        toast('已确认');
+        this.loadExpireAlerts();
+      }
+    },
+    async toggleBlacklist(b, add) {
+      if (add && !confirm('确定平台拉黑买家「' + b.name + '」？拉黑后该买家无法在全平台购买商品。')) return;
+      const res = add
+        ? await req('/blacklist', 'POST', { buyerId: b.id })
+        : await req('/blacklist?buyerId=' + b.id, 'DELETE');
+      if (res && res.code === 200) {
+        toast(res.msg);
+        this.openBlacklist();
+      }
+    },
+    async openReport() {
+      let url = '/stats/merchantReport?days=30';
+      if (this.mFilterId !== null && this.mFilterId !== '') url += '&id=' + this.mFilterId;
+      const res = await req(url);
+      if (Array.isArray(res)) {
+        this.report = res;
+      }
+    },
+    async refreshReport() {
+      await this.openReport();
+      toast('刷新成功');
+    },
+    doSearchMerchant() {
+      this.openLevels();
+    },
+    clearSearchMerchant() {
+      this.mFilterId = null;
+      this.openLevels();
+    },
+    showComplaints(r) {
+      this.cpShow = true;
+      this.cpMerchant = r.shopName || r.name;
+      this.cpList = r.complaints || [];
+    },
+    cpImgs(c) {
+      return (c.evidence_img || '').split(',').filter(Boolean);
+    },
+    showCpDetail(c) {
+      this.cpDetail = c;
+      this.cpDetailShow = true;
+    },
+    async auditComplaint(c, pass) {
+      if (!confirm(pass === 1
+        ? '确认该投诉属实并通过？通过后将计入商家投诉次数。'
+        : '确认驳回该投诉？')) return;
+      const res = await req('/complaint/audit/' + c.id, 'POST', { pass, adminId: this.user.id });
+      if (res && res.code === 200) {
+        toast(res.msg);
+        this.openComplaints();
+      }
+    },
+    async confirmComplaint(c, confirmVal) {
+      if (!confirm(confirmVal === 1
+        ? '确认该投诉？确认后商家投诉次数保持不变。'
+        : '取消该投诉？取消后商家投诉次数将减1。')) return;
+      const res = await req('/complaint/confirm', 'POST', { id: c.id, confirm: confirmVal });
+      if (res && res.code === 200) {
+        toast(res.msg);
+        this.openComplaints();
+      }
+    },
+    openCpReject(c) {
+      this.cpRejectTarget = c;
+      this.cpRejectReason = '';
+      this.cpRejectShow = true;
+    },
+    async doCpReject() {
+      if (!this.cpRejectReason.trim()) { toast('请填写驳回原因', 'error'); return; }
+      const res = await req('/complaint/audit/' + this.cpRejectTarget.id, 'POST', { pass: 0, reason: this.cpRejectReason, adminId: this.user.id });
+      if (res && res.code === 200) {
+        toast(res.msg);
+        this.cpRejectShow = false;
+        this.openComplaints();
+      }
+    },
+    banRemain(r) {
+      void this.nowTick;
+      return this.punishRemain(r.banPublishUntil, '限时封禁中，剩余');
+    },
+    forceRemain(r) {
+      void this.nowTick;
+      return this.punishRemain(r.forceCloseUntil, '强制关闭中，剩余');
+    },
+    punishRemain(untilStr, prefix) {
+      const until = new Date(String(untilStr || '').replace(' ', 'T'));
+      const ms = until - new Date();
+      if (isNaN(ms) || ms <= 0) return '';
+      const days = Math.floor(ms / 86400000);
+      const hours = Math.floor((ms % 86400000) / 3600000);
+      const mins = Math.floor((ms % 3600000) / 60000);
+      if (days > 0) return prefix + ' ' + days + ' 天 ' + hours + ' 小时';
+      if (hours > 0) return prefix + ' ' + hours + ' 小时 ' + mins + ' 分钟';
+      return prefix + ' ' + Math.max(mins, 1) + ' 分钟';
+    },
+    openPunish(r, type) {
+      this.punishShow = true;
+      this.punishType = type;
+      this.punishMerchant = r;
+      this.punishDays = 15;
+    },
+    async doPunish() {
+      if (!this.punishDays || this.punishDays < 1) { toast('请填写有效天数', 'error'); return; }
+      const path = this.punishType === 'ban' ? '/users/punish/ban' : '/users/punish/forceClose';
+      const res = await req(path, 'POST', { merchantId: this.punishMerchant.id, days: Number(this.punishDays) });
+      if (res && res.code === 200) {
+        toast(res.msg);
+        this.punishShow = false;
+        this.openLevels();
+      }
+    },
+    async openBanners() {
+      this.tab = 'banners';
+      const res = await req('/banner/list');
+      this.banners = Array.isArray(res) ? res : [];
+      const all = await req('/products/list');
+      const map = {};
+      if (Array.isArray(all)) all.forEach(p => { map[p.id] = p.productName; });
+      this.banners.forEach(b => { b.productName = b.productId ? (map[b.productId] || '') : ''; });
+    },
+    async openBannerPick() {
+      this.pickMerchant = null;
+      this.pickProducts = [];
+      const res = await req('/users/list?role=3');
+      this.pickMerchants = Array.isArray(res) ? res.filter(u => u.auditStatus === 1) : [];
+      this.bannerPickShow = true;
+    },
+    async pickShop(m) {
+      this.pickMerchant = m;
+      const res = await req('/products/list?merchantId=' + m.id + '&auditStatus=1&status=1');
+      this.pickProducts = Array.isArray(res) ? res : [];
+    },
+    async chooseBannerProduct(p) {
+      const img = this.firstImg(p.imgUrls);
+      const maxSort = this.banners.reduce((mx, b) => Math.max(mx, b.sort || 0), 0);
+      const res = await req('/banner/add', 'POST', { imgUrl: img, productId: p.id, sort: maxSort + 1, status: 1 });
+      if (res === true) {
+        toast('轮播图添加成功');
+        this.bannerPickShow = false;
+        this.openBanners();
+      } else {
+        toast('添加失败', 'error');
+      }
+    },
+    async openBannerEdit(b) {
+      this.bannerEdit = b ? JSON.parse(JSON.stringify(b)) : { id: null, imgUrl: '', productId: null, sort: 1, status: 1 };
+      this.bannerShow = true;
+      if (this.bannerEdit.productId) {
+        const p = await req('/products/' + this.bannerEdit.productId);
+        this.bannerEdit.productName = p && p.id ? p.productName : '';
+      }
+    },
+    async saveBanner() {
+      const b = this.bannerEdit;
+      const body = { imgUrl: b.imgUrl, productId: b.productId || null, sort: Number(b.sort) || 1, status: Number(b.status) };
+      const res = b.id
+        ? await req('/banner/update', 'PUT', Object.assign({ id: b.id }, body))
+        : await req('/banner/add', 'POST', body);
+      if ((res && res.code === 200) || res === true) {
+        toast('保存成功');
+        this.bannerShow = false;
+        this.openBanners();
+      } else if (res === false) {
+        toast('保存失败', 'error');
+      }
+    },
+    async toggleBanner(b) {
+      const res = await req('/banner/update', 'PUT', Object.assign({}, b, { status: b.status === 1 ? 0 : 1 }));
+      if (res === true) {
+        toast('已' + (b.status === 1 ? '停用' : '启用'));
+        this.openBanners();
+      }
+    },
+    async delBanner(b) {
+      if (!confirm('确定删除该轮播图吗？')) return;
+      const res = await req('/banner/' + b.id, 'DELETE');
+      if (res === true) {
+        toast('删除成功');
+        this.openBanners();
+      }
+    },
+    showImg(url) {
+      this.imgShow = url;
+    }
+  }
+}).mount('#app');
+</script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.campus.secondhand.mapper.OrdersMapper">
+
+    <select id="listWithProduct" resultType="com.campus.secondhand.dto.OrderVO">
+        SELECT o.*,
+               p.product_name,
+               p.img_urls,
+               u.shop_name
+        FROM orders o
+        LEFT JOIN products p ON p.id = o.product_id
+        LEFT JOIN users u ON u.id = o.merchant_id
+        <where>
+            <if test="buyerId != null">AND o.buyer_id = #{buyerId}</if>
+            <if test="merchantId != null">AND o.merchant_id = #{merchantId}</if>
+        </where>
+        ORDER BY o.create_time DESC
+    </select>
+
+</mapper>

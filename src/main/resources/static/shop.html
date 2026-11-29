@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>店铺 - 校园二手交易市场</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app" v-if="user">
+  <div class="nav">
+    <span class="logo" @click="goBack()">🏫 校园二手市场</span>
+    <span class="nav-btn" @click="goBack()">← 返回</span>
+    <span class="spacer"></span>
+    <span class="nav-info">👤 {{ user.name }} ｜ 余额 ¥{{ fmtMoney(user.walletBalance) }}</span>
+    <span class="nav-btn" @click="logout">退出</span>
+  </div>
+
+  <div class="container" v-if="shop">
+    <div class="card">
+      <h3 style="display:flex;justify-content:space-between;align-items:center">
+        <span>{{ shop.shopName }}<span class="badge ok" style="margin-left:8px">Lv.{{ shop.merchantLevel || 1 }}</span>
+          <button class="btn btn-line btn-sm" style="margin-left:12px" @click="chatMerchant">💬 联系商家</button>
+        </span>
+        <a href="javascript:void(0)" style="font-size:12px;color:#99a" @click="openComplaint">📢 投诉</a>
+      </h3>
+      <div class="stat-row" style="margin-bottom:0">
+        <div class="stat-card" style="box-shadow:none;background:#f8faf8">
+          <div class="s-num" style="font-size:20px">{{ shopRating.rating || 0 }}%</div>
+          <div class="s-label">商家好评率</div>
+        </div>
+        <div class="stat-card" style="box-shadow:none;background:#f8faf8">
+          <div class="s-num" style="font-size:20px">{{ shopRating.commentCount || 0 }}</div>
+          <div class="s-label">收到评价数</div>
+        </div>
+        <div class="stat-card" style="box-shadow:none;background:#f8faf8">
+          <div class="s-num" style="font-size:20px">{{ totalSales }}</div>
+          <div class="s-label">店铺累计销量</div>
+        </div>
+        <div class="stat-card" style="box-shadow:none;background:#f8faf8">
+          <div class="s-num" style="font-size:20px">{{ ((shop.merchantRate||0)*100).toFixed(2) }}%</div>
+          <div class="s-label">平台费率</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>全部在售商品（{{ products.length }}）</h3>
+      <div class="grid">
+        <div class="p-card" v-for="p in products" :key="p.id" @click="goProduct(p.id)">
+          <img :src="firstImg(p.imgUrls)">
+          <div class="p-body">
+            <div class="p-name">{{ p.productName }}</div>
+            <div class="p-price">¥{{ fmtMoney(p.discountPrice) }}<small>¥{{ fmtMoney(p.originalPrice) }}</small></div>
+            <div class="p-meta">
+              <span>{{ p.oldDegree }} · 库存{{ p.stock }}</span>
+              <span>已售{{ p.sales || 0 }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="empty" v-if="!products.length">该店铺暂无在售商品</div>
+    </div>
+
+    <div class="card">
+      <h3>商家服务评价（{{ serviceCmts.length }}）</h3>
+      <div class="empty" v-if="!serviceCmts.length">暂无服务评价</div>
+      <div class="cmt" v-for="c in serviceCmts" :key="c.id">
+        <div class="c-head">
+          <span>买家{{ c.buyer_id }}号同学　<span class="stars-text">{{ stars(c.merchant_score) }}</span></span>
+          <span>{{ fmtTime(c.create_time) }}</span>
+        </div>
+        <div class="c-body">{{ c.merchant_content || '默认好评' }}</div>
+        <div class="c-body" style="font-size:12px;color:#99a">{{ c.product_name }}</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="container" v-else-if="loaded">
+    <div class="card">
+      <div class="empty">店铺不存在或已歇业</div>
+      <div style="text-align:center"><button class="btn" @click="goBuyer()">返回商城</button></div>
+    </div>
+  </div>
+
+  <!-- ============ 投诉弹窗 ============ -->
+  <div class="mask" v-if="cpShow" @click.self="cpShow=false">
+    <div class="modal" style="width:480px">
+      <div class="m-title"><span>投诉商家 — {{ shop && shop.shopName }}</span><span class="m-close" @click="cpShow=false">×</span></div>
+      <div style="font-size:13px;color:#99a;margin-bottom:10px">请提交投诉内容、订单购买记录，并上传证据图片（聊天记录、商品照片等，至少一张）。管理员审核通过后才计入商家投诉次数。</div>
+      <div class="form-item"><label>投诉内容</label><div class="ctl">
+        <textarea v-model="cpContent" placeholder="请填写投诉内容，如商品与描述不符、商家服务恶劣等"></textarea>
+      </div></div>
+      <div class="form-item"><label>订单记录</label><div class="ctl">
+        <select v-model="cpOrderId">
+          <option :value="null">请选择您在该店铺的订单</option>
+          <option v-for="o in cpOrders" :key="o.id" :value="o.id">{{ o.orderNo }} ｜ {{ o.productName }}</option>
+        </select>
+      </div></div>
+      <div class="form-item"><label>证据上传</label><div class="ctl">
+        <div v-if="cpImgs.length" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+          <div v-for="(img, i) in cpImgs" :key="img" style="position:relative">
+            <img :src="img" style="width:70px;height:70px;border-radius:6px;object-fit:cover">
+            <span @click="removeCpImg(i)" style="position:absolute;top:-8px;right:-8px;background:#d9534f;color:#fff;width:18px;height:18px;border-radius:50%;text-align:center;line-height:18px;font-size:12px;cursor:pointer">×</span>
+          </div>
+        </div>
+        <span class="upload-btn btn btn-line"><input type="file" accept="image/*" multiple @change="uploadCpImg">上传图片（聊天记录、商品照片等）</span>
+      </div></div>
+      <button class="btn btn-red" style="width:100%;margin-top:12px" :disabled="cpBusy" @click="submitComplaint">{{ cpBusy ? '提交中...' : '提交投诉' }}</button>
+    </div>
+  </div>
+</div>
+
+<script src="js/vue.global.prod.js"></script>
+<script src="js/common.js"></script>
+<script>
+const { createApp } = Vue;
+createApp({
+  data() {
+    return {
+      user: getUser(),
+      shop: null,
+      products: [],
+      totalSales: 0,
+      shopRating: {},
+      serviceCmts: [],
+      loaded: false,
+      cpShow: false,
+      cpContent: '',
+      cpOrders: [],
+      cpOrderId: null,
+      cpImgs: [],
+      cpBusy: false
+    };
+  },
+  async mounted() {
+    this.user = requireRole(1);
+    if (!this.user) return;
+    const merchantId = new URLSearchParams(location.search).get('merchantId');
+    if (!merchantId) { this.loaded = true; return; }
+    const res = await req('/products/shop/' + merchantId);
+    this.loaded = true;
+    if (res && res.code === 200) {
+      this.shop = res.data.shop;
+      this.products = res.data.products || [];
+      this.totalSales = res.data.totalSales || 0;
+    }
+    const rt = await req('/comment/merchantRating?merchantId=' + merchantId);
+    if (rt) this.shopRating = rt;
+    const cms = await req('/comment/listByMerchantId?merchantId=' + merchantId);
+    if (Array.isArray(cms)) this.serviceCmts = cms.filter(c => c.merchant_score != null);
+  },
+  methods: {
+    fmtMoney, firstImg, fmtTime, stars, logout,
+    goBack() {
+      if (history.length > 1) history.back();
+      else location.href = 'buyer.html';
+    },
+    goBuyer() { location.href = 'buyer.html'; },
+    goProduct(id) { location.href = 'product.html?id=' + id; },
+    chatMerchant() {
+      if (this.shop) {
+        sessionStorage.setItem('chatOrigin', location.href);
+        location.href = 'chat-detail.html?otherId=' + this.shop.id;
+      }
+    },
+    async openComplaint() {
+      this.cpShow = true;
+      this.cpContent = '';
+      this.cpOrderId = null;
+      this.cpImgs = [];
+      const res = await req('/orders/listByBuyerId?buyerId=' + this.user.id);
+      this.cpOrders = Array.isArray(res) ? res.filter(o => o.merchantId === this.shop.id) : [];
+    },
+    async uploadCpImg(e) {
+      const files = e.target.files;
+      for (const file of files) {
+        const fd = new FormData();
+        fd.append('files', file);
+        const resp = await fetch(API + '/upload', { method: 'POST', body: fd });
+        const res = await resp.json();
+        if (res && res.code === 200 && res.data && res.data.length) {
+          this.cpImgs.push(res.data[0]);
+        } else {
+          toast('图片上传失败', 'error');
+        }
+      }
+      e.target.value = '';
+    },
+    removeCpImg(i) {
+      this.cpImgs.splice(i, 1);
+    },
+    async submitComplaint() {
+      if (!this.cpContent.trim()) { toast('请填写投诉内容', 'error'); return; }
+      if (!this.cpOrderId) { toast('请选择订单记录作为证据', 'error'); return; }
+      if (!this.cpImgs.length) { toast('请至少上传一张证据图片', 'error'); return; }
+      this.cpBusy = true;
+      const res = await req('/complaint', 'POST', {
+        orderId: this.cpOrderId,
+        buyerId: this.user.id,
+        merchantId: this.shop.id,
+        content: this.cpContent,
+        evidenceImg: this.cpImgs.join(',')
+      });
+      this.cpBusy = false;
+      if (res && res.code === 200) {
+        toast('投诉已提交，待管理员审核');
+        this.cpShow = false;
+      }
+    }
+  }
+}).mount('#app');
+</script>
+</body>
+</html>

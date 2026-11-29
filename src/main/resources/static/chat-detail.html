@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>聊天 - 校园二手交易市场</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app" v-if="user">
+  <div class="nav">
+    <span class="logo" @click="backList()">🏫 校园二手市场</span>
+    <span class="nav-btn" @click="backList()">← 返回</span>
+    <span class="spacer"></span>
+    <span class="nav-btn" @click="logout">退出</span>
+  </div>
+
+  <div class="container" style="max-width:860px">
+    <div class="card chat-card" style="padding:0">
+      <!-- 对方信息头：头像 + 名称 + ID -->
+      <div class="chat-head" v-if="other">
+        <div class="avatar" :style="{background: avatarColor(other.id)}">{{ avatarChar(other) }}</div>
+        <div>
+          <div class="h-name">{{ displayName(other) }}
+            <span class="badge" :class="other.role===3?'ok':'blue'" style="margin-left:6px">{{ roleText(other.role) }}</span>
+          </div>
+          <div class="h-id" v-if="other.role!==2">{{ user.role===2 ? 'ID：' + other.username + ' ｜ 可向用户发送违规提醒、处罚通知等消息' : 'ID：' + other.username + ' ｜ 线下交易的时间地点可在这里约定' }}</div>
+          <div class="h-id" v-else>ID：{{ other.username }} ｜ 系统通知，暂不支持回复</div>
+        </div>
+      </div>
+      <div class="chat-head" v-else style="color:#99a">加载中...</div>
+
+      <!-- 7天投诉处理倒计时（商家↔管理员会话） -->
+      <div v-if="deadline" style="padding:10px 18px;background:#fff7e6;border-bottom:1px solid #f0e0c0;font-size:13px;color:#b25e00">
+        ⏰ 投诉处理倒计时：<b>{{ remainText() }}</b>　超时未处理将被计入投诉次数，平台将酌情处罚
+      </div>
+
+      <!-- 消息区 -->
+      <div class="chat-msgs" ref="box">
+        <div class="msg" v-for="m in msgs" :key="m.id" :class="{me: m.senderId===user.id}">
+          <!-- 投诉处理结果报告 -->
+          <template v-if="m.type==='report'">
+            <div class="avatar sm" :style="{background: avatarColor(m.senderId===user.id ? user.id : otherId)}">{{ m.senderId===user.id ? avatarChar(user) : avatarChar(other) }}</div>
+            <div class="b-wrap" style="max-width:74%">
+              <div class="bubble" style="text-align:left;white-space:normal">
+                <div style="font-weight:bold;margin-bottom:6px">📋 投诉处理结果报告</div>
+                <div style="margin-bottom:8px">{{ m.content }}</div>
+                <div v-if="rpImgs(m.img).length" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+                  <img v-for="img in rpImgs(m.img)" :key="img" :src="img" style="width:90px;height:90px;border-radius:6px;object-fit:cover;cursor:pointer" @click="showBig(img)">
+                </div>
+                <span class="badge" :class="m.reportStatus===1?'ok':(m.reportStatus===2?'err':'warn')">{{ m.reportStatus===1?'已通过':(m.reportStatus===2?'已驳回':'待审核') }}</span>
+                <div v-if="m.reportStatus===2" style="font-size:12px;color:#e6452e;margin-top:4px">驳回原因：{{ m.rejectReason }}</div>
+                <div v-if="user.role===2 && m.reportStatus===0" style="display:flex;gap:8px;margin-top:10px">
+                  <button class="btn btn-sm" @click="auditReport(m,1)">通过</button>
+                  <button class="btn btn-sm btn-red" @click="openRejectReport(m)">驳回</button>
+                </div>
+              </div>
+              <div class="t">{{ fmtTime(m.createTime) }}</div>
+            </div>
+          </template>
+          <!-- 普通消息 -->
+          <template v-else>
+            <div class="avatar sm" :style="{background: avatarColor(m.senderId===user.id ? user.id : otherId)}">{{ m.senderId===user.id ? avatarChar(user) : avatarChar(other) }}</div>
+            <div class="b-wrap">
+              <div class="bubble">{{ m.content }}</div>
+              <div class="t">{{ fmtTime(m.createTime) }}</div>
+            </div>
+          </template>
+        </div>
+        <div class="empty" v-if="other && !msgs.length">{{ user.role===2 ? '还没有消息，发条消息提醒或通知用户吧～' : '还没有消息，发条消息约线下交易吧～' }}</div>
+      </div>
+
+      <!-- 输入区：管理员会话为系统通知，商家可提交处理结果报告 -->
+      <div class="chat-input" v-if="other && other.role!==2">
+        <input v-model="text" placeholder="输入消息，回车发送..." @keyup.enter="send">
+        <button class="btn" @click="send" :disabled="!other">发送</button>
+      </div>
+      <div class="chat-input" v-else-if="other && other.role===2 && user.role===3" style="justify-content:center">
+        <button class="btn" @click="openReport">提交处理结果报告</button>
+      </div>
+      <div class="chat-input" v-else style="justify-content:center;color:#99a;font-size:13px">系统通知，暂不支持回复</div>
+    </div>
+  </div>
+
+  <!-- ============ 提交处理结果报告弹窗（商家） ============ -->
+  <div class="mask" v-if="reportShow" @click.self="reportShow=false">
+    <div class="modal" style="width:560px;max-height:85vh;overflow:auto">
+      <div class="m-title"><span>提交投诉处理结果报告</span><span class="m-close" @click="reportShow=false">×</span></div>
+      <div class="form-item"><label>投诉</label><div class="ctl">
+        <select v-model="rpComplaintId">
+          <option v-for="c in activeComplaints" :key="c.id" :value="c.id">订单 {{ c.orderNo }} — {{ c.content }}</option>
+        </select>
+      </div></div>
+      <div class="form-item"><label>处理陈述</label><div class="ctl"><textarea v-model="rpContent" placeholder="请陈述您对该投诉的处理过程与处理结果，如已退款、已换货、已与买家达成一致等"></textarea></div></div>
+      <div class="form-item"><label>处理证据</label><div class="ctl">
+        <span class="upload-btn btn btn-line"><input type="file" accept="image/*" multiple @change="uploadRpImg">上传图片（可多选）</span>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+          <img v-for="(u,i) in rpImgsArr" :key="i" :src="u" style="width:80px;height:80px;border-radius:6px;object-fit:cover;cursor:pointer" title="点击移除" @click="rpImgsArr.splice(i,1)">
+        </div>
+      </div></div>
+      <button class="btn" style="width:100%;margin-top:12px" @click="submitReport" :disabled="rpBusy">{{ rpBusy ? '提交中...' : '提交报告' }}</button>
+    </div>
+  </div>
+
+  <!-- ============ 驳回报告弹窗（管理员） ============ -->
+  <div class="mask" v-if="rejectShow" @click.self="rejectShow=false">
+    <div class="modal" style="width:440px">
+      <div class="m-title"><span>驳回处理结果报告</span><span class="m-close" @click="rejectShow=false">×</span></div>
+      <div style="font-size:13px;color:#99a;margin-bottom:10px">请填写驳回原因，商家可在剩余时间内重新提交报告。</div>
+      <textarea v-model="rejectReason" placeholder="如：处理证据不足、未与买家达成一致等"></textarea>
+      <button class="btn btn-red" style="width:100%;margin-top:12px" @click="doRejectReport">确认驳回</button>
+    </div>
+  </div>
+
+  <!-- ============ 图片预览弹窗（点击任意处关闭） ============ -->
+  <div class="mask" v-if="imgShow" @click="imgShow=''">
+    <img :src="imgShow" style="max-width:70vw;max-height:70vh;border-radius:10px">
+  </div>
+</div>
+
+<script src="js/vue.global.prod.js"></script>
+<script src="js/common.js"></script>
+<script>
+const { createApp } = Vue;
+createApp({
+  data() {
+    return {
+      user: getUser(), other: null, otherId: null, msgs: [], text: '', timer: null,
+      deadline: null, activeComplaints: [], nowTick: 0,
+      reportShow: false, rpComplaintId: null, rpContent: '', rpImgsArr: [], rpBusy: false,
+      rejectShow: false, rejectTarget: null, rejectReason: '', imgShow: ''
+    };
+  },
+  async mounted() {
+    const u = getUser();
+    if (!u || (u.role !== 1 && u.role !== 3 && u.role !== 2)) { location.href = 'index.html'; return; }
+    this.user = u;
+    const q = new URLSearchParams(location.search).get('otherId');
+    this.otherId = q ? Number(q) : null;
+    if (!this.otherId) { location.href = 'chat.html'; return; }
+    await this.loadOther();
+    this.loadMsgs();
+    this.timer = setInterval(this.loadMsgs, 3000);
+  },
+  beforeUnmount() {
+    if (this.timer) clearInterval(this.timer);
+  },
+  methods: {
+    fmtMoney, fmtTime, logout,
+    backList() {
+      if (document.referrer) { history.back(); return; }
+      const origin = sessionStorage.getItem('chatOrigin');
+      location.replace(origin || 'chat.html');
+    },
+    async loadOther() {
+      const res = await req('/chat/other/' + this.otherId);
+      if (res) this.other = res;
+    },
+    async loadMsgs() {
+      const res = await req('/chat/messages?userId=' + this.user.id + '&otherId=' + this.otherId);
+      if (Array.isArray(res)) {
+        this.msgs = res;
+        this.$nextTick(() => { const el = this.$refs.box; if (el) el.scrollTop = el.scrollHeight; });
+      }
+      // 商家↔管理员会话：拉取进行中投诉（7天倒计时 + 报告选择）
+      const mid = this.user.role === 3 ? this.user.id
+        : (this.other && this.other.role === 3 ? this.otherId : null);
+      if (mid) {
+        const act = await req('/complaint/active?merchantId=' + mid);
+        if (Array.isArray(act)) {
+          this.activeComplaints = act;
+          this.deadline = act.length ? act[0].expireTime : null;
+        }
+      }
+      this.nowTick++;
+    },
+    async send() {
+      if (!this.text.trim() || !this.otherId) return;
+      const res = await req('/chat/send', 'POST', {
+        senderId: this.user.id, receiverId: this.otherId, content: this.text.trim()
+      });
+      if (res && res.code === 200) {
+        this.text = '';
+        this.loadMsgs();
+      }
+    },
+    remainText() {
+      void this.nowTick;
+      const until = new Date(String(this.deadline || '').replace(' ', 'T'));
+      const ms = until - new Date();
+      if (isNaN(ms)) return '-';
+      if (ms <= 0) return '已超时，等待平台处理';
+      const days = Math.floor(ms / 86400000);
+      const hours = Math.floor(ms % 86400000 / 3600000);
+      const minutes = Math.floor(ms % 3600000 / 60000);
+      if (days > 0) return days + ' 天 ' + hours + ' 小时';
+      if (hours > 0) return hours + ' 小时 ' + minutes + ' 分钟';
+      return minutes + ' 分钟';
+    },
+    openReport() {
+      if (!this.activeComplaints.length) { toast('当前没有待处理的投诉', 'error'); return; }
+      this.rpComplaintId = this.activeComplaints[0].id;
+      this.rpContent = '';
+      this.rpImgsArr = [];
+      this.reportShow = true;
+    },
+    async uploadRpImg(e) {
+      const files = e.target.files;
+      for (const file of files) {
+        const fd = new FormData();
+        fd.append('files', file);
+        const resp = await fetch(API + '/upload', { method: 'POST', body: fd });
+        const res = await resp.json();
+        if (res && res.code === 200 && res.data && res.data.length) {
+          this.rpImgsArr.push(res.data[0]);
+        }
+      }
+      e.target.value = '';
+    },
+    async submitReport() {
+      if (!this.rpComplaintId) { toast('请选择投诉', 'error'); return; }
+      if (!this.rpContent.trim()) { toast('请填写处理陈述', 'error'); return; }
+      this.rpBusy = true;
+      const res = await req('/complaint/report', 'POST', {
+        complaintId: this.rpComplaintId, content: this.rpContent.trim(), img: this.rpImgsArr.join(',')
+      });
+      this.rpBusy = false;
+      if (res && res.code === 200) {
+        toast(res.msg);
+        this.reportShow = false;
+        this.loadMsgs();
+      }
+    },
+    async auditReport(m, pass) {
+      if (pass === 1) {
+        if (!confirm('通过该处理结果报告？通过后此次投诉不计入投诉次数，倒计时取消。')) return;
+        const res = await req('/complaint/report/audit', 'POST', { id: m.reportId, pass: 1 });
+        if (res && res.code === 200) {
+          toast(res.msg);
+          this.loadMsgs();
+        }
+      } else {
+        this.openRejectReport(m);
+      }
+    },
+    openRejectReport(m) {
+      this.rejectTarget = m;
+      this.rejectReason = '';
+      this.rejectShow = true;
+    },
+    async doRejectReport() {
+      if (!this.rejectReason.trim()) { toast('请填写驳回原因', 'error'); return; }
+      const res = await req('/complaint/report/audit', 'POST', {
+        id: this.rejectTarget.reportId, pass: 0, reason: this.rejectReason.trim()
+      });
+      if (res && res.code === 200) {
+        toast(res.msg);
+        this.rejectShow = false;
+        this.loadMsgs();
+      }
+    },
+    rpImgs(str) {
+      return (str || '').split(',').filter(Boolean);
+    },
+    showBig(img) {
+      this.imgShow = img;
+    },
+    displayName(u) {
+      return (u && (u.shopName || u.name)) || (u ? '用户' + u.id : '');
+    },
+    roleText(role) {
+      return role === 3 ? '商家' : (role === 2 ? '管理员' : '买家');
+    },
+    avatarChar(u) {
+      return u ? (this.displayName(u) || '用').charAt(0) : '?';
+    },
+    avatarColor(id) {
+      const palette = ['#2f7d4f', '#409eff', '#e6a23c', '#d9534f', '#8a5cf6', '#16a085', '#e67e22', '#2980b9'];
+      return palette[id % palette.length];
+    }
+  }
+}).mount('#app');
+</script>
+</body>
+</html>

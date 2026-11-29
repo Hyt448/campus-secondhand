@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.campus.secondhand.mapper.ProductsMapper">
+
+    <select id="pageWithRating" resultType="com.campus.secondhand.dto.ProductVO">
+        SELECT p.*,
+               IFNULL(AVG(c.product_score), 0) AS rating,
+               COUNT(c.id) AS comment_count
+        FROM products p
+        LEFT JOIN comment c ON c.product_id = p.id
+        WHERE p.audit_status = 1 AND p.status = 1
+        <if test="productName != null and productName != ''">
+            AND p.product_name LIKE CONCAT('%', #{productName}, '%')
+        </if>
+        <if test="categoryId != null">
+            AND p.category_id = #{categoryId}
+        </if>
+        GROUP BY p.id
+        ORDER BY rating DESC, p.sales DESC
+    </select>
+
+</mapper>

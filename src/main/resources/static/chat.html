@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>消息 - 校园二手交易市场</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app" v-if="user">
+  <div class="nav">
+    <span class="logo" @click="goBack()">🏫 校园二手市场</span>
+    <span class="nav-btn" @click="goBack()">← 返回</span>
+    <span class="spacer"></span>
+    <span class="nav-info">💬 消息 — {{ user.name }}</span>
+    <span class="nav-btn" @click="logout">退出</span>
+  </div>
+
+  <div class="container" style="max-width:860px">
+    <div class="card chat-list" style="padding:0">
+      <div class="chat-row" v-for="c in contacts" :key="c.user.id" @click="openDetail(c.user.id)">
+        <div class="avatar" :style="{background: avatarColor(c.user.id)}">{{ avatarChar(c.user) }}</div>
+        <div class="c-mid">
+          <div class="c-name">{{ displayName(c.user) }}</div>
+          <div class="c-last">{{ c.lastMsg }}</div>
+        </div>
+        <div class="c-right">
+          <div class="c-time">{{ fmtShort(c.lastTime) }}</div>
+          <span v-if="c.unread" class="badge err">{{ c.unread }}</span>
+        </div>
+      </div>
+      <div class="empty" v-if="!contacts.length" style="padding:40px 0">
+        暂无消息<br>从商品页或订单页点「联系商家/买家」发起聊天
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="js/vue.global.prod.js"></script>
+<script src="js/common.js"></script>
+<script>
+const { createApp } = Vue;
+createApp({
+  data() {
+    return { user: getUser(), contacts: [], timer: null };
+  },
+  async mounted() {
+    const u = getUser();
+    if (!u || (u.role !== 1 && u.role !== 3 && u.role !== 2)) { location.href = 'index.html'; return; }
+    this.user = u;
+    await this.loadContacts();
+    this.timer = setInterval(this.loadContacts, 3000);
+  },
+  beforeUnmount() {
+    if (this.timer) clearInterval(this.timer);
+  },
+  methods: {
+    fmtMoney, logout,
+    goBack() {
+      const o = sessionStorage.getItem('chatOrigin');
+      if (o) {
+        sessionStorage.removeItem('chatOrigin');
+        location.href = o;
+        return;
+      }
+      location.href = this.user.role === 3 ? 'merchant.html' : (this.user.role === 2 ? 'admin.html' : 'buyer.html');
+    },
+    async loadContacts() {
+      const res = await req('/chat/contacts?userId=' + this.user.id);
+      if (Array.isArray(res)) this.contacts = res;
+    },
+    openDetail(id) {
+      location.href = 'chat-detail.html?otherId=' + id;
+    },
+    displayName(u) {
+      return (u && (u.shopName || u.name)) || (u ? '用户' + u.id : '');
+    },
+    avatarChar(u) {
+      return u ? (this.displayName(u) || '用').charAt(0) : '?';
+    },
+    avatarColor(id) {
+      const palette = ['#2f7d4f', '#409eff', '#e6a23c', '#d9534f', '#8a5cf6', '#16a085', '#e67e22', '#2980b9'];
+      return palette[id % palette.length];
+    },
+    fmtShort(t) {
+      if (!t) return '-';
+      const s = String(t).replace('T', ' ');
+      const d = new Date(s.replace(' ', 'T'));
+      if (!isNaN(d) && d.toDateString() === new Date().toDateString()) return s.substring(11, 16);
+      return s.substring(5, 16);
+    }
+  }
+}).mount('#app');
+</script>
+</body>
+</html>
